@@ -1,7 +1,7 @@
 import { experimental_Icon as Icon, type PluginMessageDirectiveProps } from '@get-bb/plugin-sdk/app';
 
 export function BrowserComplete({ attributes, source }: PluginMessageDirectiveProps) {
-  const title = attributes.title?.trim();
+  const title = attributes.title?.trim().slice(0, 240);
   if (!title) return <>{source}</>;
 
   return (

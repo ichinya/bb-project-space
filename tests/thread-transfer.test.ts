@@ -126,3 +126,22 @@ test('a moved child is displayed in its destination without changing its native 
   const sameOutside=groupThreads(input,[space],{child:{spaceId:null,scope:'project'}});
   assert.equal(sameOutside.loose.length,1);assert.equal(sameOutside.loose[0]!.children[0]!.thread.id,'child');
 });
+
+test('transfer supports shared space scope and skips destroyed source environments when copying',async()=>{
+  const f=fixture();f.add('root',{environmentId:'gone'});
+  const transferWithMissingEnv=makeThreadTransfer({
+    threads:{
+      async get({threadId}:{threadId:string}){return f.rows.get(threadId)!;},
+      async getPluginMetadata({threadId}:{threadId:string}){return f.metadata.get(threadId)??{};},
+      async experimental_listDescendants({threadIds}:{threadIds:readonly string[]}){return {threads:threadIds.map(threadId=>({threadId,descendantIds:[]}))};},
+      async updatePluginMetadata({threadId,set}:{threadId:string;set:Metadata}){f.metadata.set(threadId,set);return set;},
+      async fork(args:ForkArgs){f.forks.push(args);return {...f.rows.get('root')!,id:'copy-1',sourceThreadId:args.sourceThreadId};},
+    },
+    environments:{async get(){throw new Error('Environment gone');}},
+  } as unknown as Pick<PluginBbSdk,'threads'|'environments'>,()=>[space],async()=>projects,()=>{});
+  await transferWithMissingEnv({threadIds:['root'],spaceId:space.id,mode:'move',scope:'space'});
+  assert.deepEqual(readThreadBinding(f.metadata.get('root')),{spaceId:space.id,scope:'space'});
+  await transferWithMissingEnv({threadIds:['root'],spaceId:space.id,mode:'copy',scope:'space'});
+  assert.equal(f.forks[0]!.environment,undefined);
+  assert.equal(f.forks[0]!.pluginMetadata!.threadScope,'space');
+});

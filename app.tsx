@@ -15,6 +15,7 @@ import { AgentSettings } from './agent-settings.tsx';
 import { PagePreview } from './page-preview-ui.tsx';
 import { BrowserComplete } from './browser-complete-ui.tsx';
 import { ProjectActions } from './project-actions-ui.tsx';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './components/ui/dialog.tsx';
 type Catalog={spaces:Space[];projects:Project[];hosts:{id:string;name:string}[];revision:number;workspaceFolderCounts:Record<string,Record<string,number>>};
 const empty=(projectId:string):Space=>({id:crypto.randomUUID(),name:'',projectIds:projectId?[projectId]:[],primaryProjectId:projectId,folders:[],instructions:'',contextGroup:''});
 function SpacesPage({subPath}:PluginNavPanelProps){
@@ -25,29 +26,38 @@ function SpacesPage({subPath}:PluginNavPanelProps){
   const [launchScope,setLaunchScope]=useState<ThreadScope>('space'),[showArchived,setShowArchived]=useState(false);
   const [composerRequest,setComposerRequest]=useState(0);
   const [projectSearch,setProjectSearch]=useState('');
+  const [confirmRemove,setConfirmRemove]=useState<Space|null>(null);
   const composerRef=useRef<HTMLDivElement|null>(null);
   const appliedRoute=useRef<string|null>(null);
   const report=(e:unknown)=>setError(e instanceof Error?e.message:String(e));
   const refresh=useCallback(()=>{rpc.call('catalog').then(r=>{setData(r);setError('');},report);},[rpc]);
   useEffect(refresh,[refresh]);useRealtime('spaces-changed',refresh);useRealtime('catalog-changed',refresh);
   useEffect(()=>sdk.subscribe({event:'project:changed',callback:refresh}),[sdk,refresh]);
+  useEffect(()=>sdk.subscribe({event:'realtime:connection',callback:event=>{if(event.reconnected)refresh();}}),[sdk,refresh]);
   const space=data?.spaces.find(s=>s.id===selected)??null,hosts=data?.hosts??[];
+  useEffect(()=>{if(hosts.length&&!hosts.some(h=>h.id===folderHost))setFolderHost(hosts[0]!.id);},[hosts,folderHost]);
+  const hostName=(id:string)=>hosts.find(h=>h.id===id)?.name??id;
   const savedDraft=data?.spaces.find(s=>s.id===draft?.id);
   const dirty=!!draft&&JSON.stringify(draft)!==JSON.stringify(savedDraft);
   const threadView=useGroupedThreads(data?.spaces??[],showArchived,'',false);
   const spaceThreads=threadView.grouped.spaces.find(group=>group.space.id===space?.id);
+  const clearSubRoute=(targetSubPath?:string)=>{appliedRoute.current=null;if((subPath??'')!==(targetSubPath??''))navigate.toPluginPanel('spaces',{subPath:targetSubPath,replace:true});};
   useEffect(()=>{
     if(!data||!subPath||appliedRoute.current===subPath)return;
     let route:string[];try{route=subPath.split('/').filter(Boolean).map(decodeURIComponent);}catch{return;}
     const target=data.spaces.find(s=>s.id===route[0]);if(!target)return;
-    appliedRoute.current=subPath;setSelected(target.id);setEditing(false);
+    appliedRoute.current=subPath;setSelected(target.id);
+    if(route[1]==='settings'){setDraft(structuredClone(target));setProjectSearch('');setEditing(true);setLaunch(false);setEditRevision(data.revision);setError('');return;}
+    setEditing(false);
     const projectId=route[1]==='project'&&target.projectIds.includes(route[2]??'')?route[2]!:target.primaryProjectId;
     setPrimary(projectId);setLaunchScope(route[1]==='project'?'project':'space');setLaunch(route[1]==='common'||route[1]==='project');setComposerRequest(value=>value+1);
   },[subPath,data]);
   useEffect(()=>{if(launch&&!editing)composerRef.current?.scrollIntoView({block:'start',behavior:'auto'});},[launch,editing,primary,launchScope,selected,composerRequest]);
   const openComposer=(projectId:string,scope:ThreadScope)=>{setPrimary(projectId);setLaunchScope(scope);setLaunch(true);setComposerRequest(value=>value+1);};
+  const closeComposer=()=>{setLaunch(false);if(space)clearSubRoute(space.id);};
   const edit=(s:Space)=>{setDraft(structuredClone(s));setProjectSearch('');setEditing(true);setLaunch(false);setEditRevision(data?.revision??0);setError('');};
-  const select=(s:Space)=>{setSelected(s.id);setPrimary(s.primaryProjectId);setEditing(false);setLaunch(false);setError('');};
+  const closeEditing=()=>{setEditing(false);if(selected)clearSubRoute(selected);else clearSubRoute();};
+  const select=(s:Space)=>{setSelected(s.id);setPrimary(s.primaryProjectId);setEditing(false);setLaunch(false);setError('');clearSubRoute(s.id);};
   const save=async()=>{if(!draft)return;setBusy(true);setError('');try{const s=await rpc.call('save',{space:draft,revision:editRevision});const catalog=await rpc.call('catalog');setData(catalog);setEditRevision(catalog.revision);setDraft(structuredClone(s));setSelected(s.id);setPrimary(s.primaryProjectId);}catch(e){report(e);}finally{setBusy(false);}};
   const submit=async(request:NewThreadRequest)=>{if(!space)throw new Error('Выберите пространство.');setError('');try{
     if(!space.projectIds.includes(request.projectId))throw new Error('В композере выбран проект вне этого пространства. Выберите проект пространства.');
@@ -61,19 +71,19 @@ function SpacesPage({subPath}:PluginNavPanelProps){
   {error&&<div role="alert" className="ps-error">{error}</div>}
   {!data?<p role="status">Загрузка…</p>:<div className="ps-layout"><aside><button onClick={refresh}>Обновить</button>{data.spaces.map(s=><button key={s.id} aria-current={selected===s.id?'page':undefined} className="ps-space" onClick={()=>select(s)}><strong>{s.name}</strong><small>Проекты: {s.projectIds.length} · Папки: {s.folders.length}</small></button>)}{!data.spaces.length&&<p className="ps-muted">Создайте пространство и добавьте существующие проекты BB.</p>}</aside><main>
   {editing&&draft?<form className="ps-settings-form" key={draft.id} onSubmit={e=>{e.preventDefault();void save();}}>
-    <div className="ps-settings-toolbar"><h2>{savedDraft?'Настройки пространства':'Новое пространство'}</h2><div className="ps-actions ps-save-actions"><button type="submit" disabled={busy||!dirty||!draft.name.trim()||!draft.projectIds.length}>{busy?'Сохранение…':'Сохранить настройки'}</button><button type="button" disabled={busy} onClick={()=>setEditing(false)}>{dirty?'Отмена':'Закрыть настройки'}</button></div></div>
+    <div className="ps-settings-toolbar"><h2>{savedDraft?'Настройки пространства':'Новое пространство'}</h2><div className="ps-actions ps-save-actions"><button type="submit" disabled={busy||!dirty||!draft.name.trim()||!draft.projectIds.length}>{busy?'Сохранение…':'Сохранить настройки'}</button><button type="button" disabled={busy} onClick={closeEditing}>{dirty?'Отмена':'Закрыть настройки'}</button></div></div>
     <div className={dirty?'ps-save-required':'ps-save-ready'} role="status"><strong>{dirty?'Сначала сохраните настройки.':'Настройки сохранены.'}</strong><span>{dirty?'Выберите проекты, папки и группу, затем нажмите «Сохранить настройки». После этого можно инициализировать папки и подготовить индексы.':'Раскройте нужную интеграцию, чтобы установить CLI, настроить папки или обновить индексы.'}</span></div>
     <label>Название<input autoFocus required maxLength={100} value={draft.name} onChange={e=>setDraft({...draft,name:e.target.value})}/></label>
     <SettingsSection title="Проекты" summary={'Выбрано: '+draft.projectIds.length+' · основной: '+(data.projects.find(p=>p.id===draft.primaryProjectId)?.name??'не выбран')} defaultOpen={!savedDraft}>
       <label>Найти проект<input type="search" placeholder="Название или путь" value={projectSearch} onChange={event=>setProjectSearch(event.target.value)}/></label>
       {!data.projects.length&&<p className="ps-muted">Добавьте первый проект из папки на вашем устройстве.</p>}
-      <div className="ps-settings-list ps-project-options">{data.projects.filter(p=>(p.name+' '+p.sources.map(source=>source.path).join(' ')).toLowerCase().includes(projectSearch.trim().toLowerCase())).sort((a,b)=>Number(draft.projectIds.includes(b.id))-Number(draft.projectIds.includes(a.id))||a.name.localeCompare(b.name)).map(p=><label className="ps-check" key={p.id}><input type="checkbox" checked={draft.projectIds.includes(p.id)} onChange={e=>{const ids=e.target.checked?[...draft.projectIds,p.id]:draft.projectIds.filter(id=>id!==p.id);setDraft({...draft,projectIds:ids,primaryProjectId:ids.includes(draft.primaryProjectId)?draft.primaryProjectId:ids[0]??''});}}/><span>{p.name}<small>{p.sources.map(s=>s.path).join(' · ')}</small></span></label>)}</div>
+      <div className="ps-settings-list ps-project-options">{draft.projectIds.filter(id=>!data.projects.some(p=>p.id===id)&&('недоступный проект '+id).toLowerCase().includes(projectSearch.trim().toLowerCase())).map(id=><label className="ps-check" key={id}><input type="checkbox" checked onChange={()=>{const ids=draft.projectIds.filter(candidate=>candidate!==id);setDraft({...draft,projectIds:ids,primaryProjectId:ids.includes(draft.primaryProjectId)?draft.primaryProjectId:ids[0]??''});}}/><span>Недоступный проект <small><code>{id}</code></small></span></label>)}{data.projects.filter(p=>(p.name+' '+p.sources.map(source=>source.path).join(' ')).toLowerCase().includes(projectSearch.trim().toLowerCase())).sort((a,b)=>Number(draft.projectIds.includes(b.id))-Number(draft.projectIds.includes(a.id))||a.name.localeCompare(b.name)).map(p=><label className="ps-check" key={p.id}><input type="checkbox" checked={draft.projectIds.includes(p.id)} onChange={e=>{const ids=e.target.checked?[...draft.projectIds,p.id]:draft.projectIds.filter(id=>id!==p.id);setDraft({...draft,projectIds:ids,primaryProjectId:ids.includes(draft.primaryProjectId)?draft.primaryProjectId:ids[0]??''});}}/><span>{p.name}<small>{p.sources.map(s=>s.path).join(' · ')}</small></span></label>)}</div>
       <label>Основной проект<select required value={draft.primaryProjectId} onChange={e=>setDraft({...draft,primaryProjectId:e.target.value})}>{draft.projectIds.map(id=><option key={id} value={id}>{data.projects.find(p=>p.id===id)?.name??id}</option>)}</select></label>
       <AddFolderProject key={draft.id} hosts={hosts} onBusy={setBusy} onCreated={project=>{setData(current=>current?{...current,projects:[...current.projects.filter(p=>p.id!==project.id),project]}:current);setDraft(current=>current?.id===draft.id?{...current,projectIds:[...new Set([...current.projectIds,project.id])],primaryProjectId:current.primaryProjectId||project.id}:current);}}/>
     </SettingsSection>
     <SettingsSection title="Дополнительные папки" summary={draft.folders.length?'Папок: '+draft.folders.length:'Не добавлены'}>
       <p className="ps-muted">Справочные пути на выбранном устройстве. Доступ агента определяется разрешениями BB.</p>
-      <div className="ps-settings-list">{draft.folders.map((f,i)=><div className="ps-folder" key={i}><code>{f.path}</code><button type="button" aria-label={'Убрать '+f.path} onClick={()=>setDraft({...draft,folders:draft.folders.filter((_,n)=>i!==n)})}>Убрать</button></div>)}</div>
+      <div className="ps-settings-list">{draft.folders.map((f,i)=><div className="ps-folder" key={`${f.hostId}:${f.path}:${i}`}><span className="ps-badge ps-host-badge">{hostName(f.hostId)}</span><code>{f.path}</code><button type="button" aria-label={'Убрать '+f.path} onClick={()=>setDraft({...draft,folders:draft.folders.filter((_,n)=>i!==n)})}>Убрать</button></div>)}</div>
       <div className="ps-folder"><select aria-label="Устройство папки" value={folderHost||hosts[0]?.id||''} onChange={e=>setFolderHost(e.target.value)}>{hosts.map(h=><option key={h.id} value={h.id}>{h.name}</option>)}</select><input aria-label="Путь дополнительной папки" placeholder="Путь к папке" value={folderPath} onChange={e=>setFolderPath(e.target.value)}/><button type="button" disabled={!folderPath.trim()} onClick={()=>{setDraft({...draft,folders:[...draft.folders,{hostId:folderHost||hosts[0]?.id||'',path:folderPath.trim()}]});setFolderPath('');}}>Добавить</button></div>
     </SettingsSection>
     <SettingsSection title="Общий контекст" summary={(draft.instructions?'Инструкции добавлены':'Без инструкций')+' · группа: '+(draft.contextGroup||'не задана')}>
@@ -82,13 +92,22 @@ function SpacesPage({subPath}:PluginNavPanelProps){
     </SettingsSection>
     {savedDraft&&<><AgentSettings key={draft.id+'-agents'} space={draft} dirty={dirty} hosts={hosts} revision={data.revision} onHosts={agentsHosts=>setDraft({...draft,agentsHosts})}/><WorkspaceSettings key={draft.id+'-workspace'} id={draft.id} group={savedDraft.contextGroup} hosts={hosts} folderCounts={data.workspaceFolderCounts?.[draft.id]} revision={data.revision} dirty={dirty}/><RepowiseSettings key={draft.id+'-repowise'} id={draft.id} hosts={hosts} revision={data.revision} dirty={dirty} autoRefresh={draft.repowiseAutoRefresh!==false} onAutoRefresh={value=>setDraft({...draft,repowiseAutoRefresh:value})}/></>}
   </form>:space?<>
-  <div className="ps-detail-header"><div><h2>{space.name}</h2><p className="ps-muted">{space.contextGroup?`Общий контекст: ${space.contextGroup}`:'Контекст из настроек пространства'}</p></div><div className="ps-actions ps-compose-actions" ref={launch&&launchScope==='space'?composerRef:undefined}><button onClick={()=>openComposer(space.primaryProjectId,'space')}>Новый чат пространства</button>{launch&&launchScope==='space'&&<button onClick={()=>setLaunch(false)}>Закрыть</button>}<button onClick={()=>edit(space)}>Настройки</button></div></div>
+  <div className="ps-detail-header"><div><h2>{space.name}</h2><p className="ps-muted">{space.contextGroup?`Общий контекст: ${space.contextGroup}`:'Контекст из настроек пространства'}</p></div><div className="ps-actions ps-compose-actions" ref={launch&&launchScope==='space'?composerRef:undefined}><button onClick={()=>openComposer(space.primaryProjectId,'space')}>Новый чат пространства</button>{launch&&launchScope==='space'&&<button onClick={closeComposer}>Закрыть</button>}<button onClick={()=>edit(space)}>Настройки</button></div></div>
   {launchScope==='space'&&composer}
   <div className="ps-thread-filter"><label><input type="checkbox" checked={showArchived} onChange={event=>setShowArchived(event.target.checked)}/> Показать архивные треды</label></div>
   {threadView.error&&<p role="alert" className="ps-error">{threadView.error} <button onClick={threadView.retry}>Повторить</button></p>}
-  <section className="ps-common-threads"><h3>Общие треды пространства</h3>{!threadView.ready?<p role="status" className="ps-muted">Загрузка тредов…</p>:spaceThreads?.common.length?<ThreadRows nodes={spaceThreads.common}/>:<p className="ps-muted">Общих тредов пока нет.</p>}</section>
-  <div className="ps-projects">{space.projectIds.map(id=>{const p=data.projects.find(p=>p.id===id),isComposerHere=launch&&launchScope==='project'&&primary===id;return <section key={id} className="ps-project-card"><div className="ps-project-card-heading"><strong>{p?.name??'Недоступный проект'}</strong>{id===space.primaryProjectId&&<span className="ps-badge">Основной</span>}{p&&<ProjectActions project={p} onRenamed={refresh}/>}</div>{p?.sources.map(s=><code key={s.hostId}>{s.path}</code>)}<div className="ps-actions ps-compose-actions ps-project-compose-actions" ref={isComposerHere?composerRef:undefined}><button onClick={()=>openComposer(id,'project')}>Новый чат здесь</button>{isComposerHere&&<button onClick={()=>setLaunch(false)}>Закрыть</button>}</div>{isComposerHere&&composer}{threadView.ready&&<div className="ps-project-threads"><ThreadRows nodes={[...(spaceThreads?.projects.find(project=>project.projectId===id)?.threads??[]),...threadView.grouped.loose.filter(node=>node.thread.projectId===id)].sort((a,b)=>b.thread.updatedAt-a.thread.updatedAt)}/></div>}</section>;})}</div>
-  {!!space.folders.length&&<section><h3>Дополнительные папки</h3>{space.folders.map((f,i)=><p key={i}><code>{f.path}</code></p>)}</section>}{space.instructions&&<section><h3>Общие инструкции</h3><p className="ps-pre">{space.instructions}</p></section>}<div className="ps-actions"><button onClick={async()=>{if(!confirm(`Убрать пространство «${space.name}»? Проекты, файлы и чаты сохранятся.`))return;try{await rpc.call('remove',{id:space.id,revision:data.revision});setSelected(null);refresh();}catch(e){report(e);}}}>Убрать пространство</button></div>
+  <section className="ps-common-threads"><h3>Общие треды пространства</h3>{!threadView.ready?<p role="status" className="ps-muted">Загрузка тредов…</p>:spaceThreads?.common.length?<ThreadRows key={space.id} nodes={spaceThreads.common}/>:<p className="ps-muted">Общих тредов пока нет.</p>}</section>
+  <div className="ps-projects">{space.projectIds.map(id=>{const p=data.projects.find(p=>p.id===id),isComposerHere=launch&&launchScope==='project'&&primary===id;return <section key={id} className="ps-project-card"><div className="ps-project-card-heading"><strong>{p?.name??'Недоступный проект'}</strong>{id===space.primaryProjectId&&<span className="ps-badge">Основной</span>}{p&&<ProjectActions project={p} onRenamed={refresh}/>}</div>{p?.sources.map(s=><code key={s.hostId}>{s.path}</code>)}<div className="ps-actions ps-compose-actions ps-project-compose-actions" ref={isComposerHere?composerRef:undefined}><button onClick={()=>openComposer(id,'project')}>Новый чат здесь</button>{isComposerHere&&<button onClick={closeComposer}>Закрыть</button>}</div>{isComposerHere&&composer}{threadView.ready&&<div className="ps-project-threads"><ThreadRows key={space.id+'-'+id} nodes={spaceThreads?.projects.find(project=>project.projectId===id)?.threads??[]}/></div>}</section>;})}</div>
+  {!!space.folders.length&&<section><h3>Дополнительные папки</h3>{space.folders.map((f,i)=><p key={`${f.hostId}:${f.path}:${i}`}><span className="ps-badge ps-host-badge">{hostName(f.hostId)}</span> <code>{f.path}</code></p>)}</section>}{space.instructions&&<section><h3>Общие инструкции</h3><p className="ps-pre">{space.instructions}</p></section>}<div className="ps-actions"><button disabled={busy} onClick={()=>setConfirmRemove(space)}>Убрать пространство</button></div>
+  <Dialog open={!!confirmRemove} onOpenChange={open=>{if(!busy&&!open)setConfirmRemove(null);}}>
+    <DialogContent className="ps-confirm-dialog">
+      <DialogHeader><DialogTitle>Убрать пространство «{confirmRemove?.name}»?</DialogTitle><DialogDescription>Проекты, файлы и чаты сохранятся в BB.</DialogDescription></DialogHeader>
+      <div className="ps-dialog-actions">
+        <button type="button" disabled={busy} onClick={()=>setConfirmRemove(null)}>Отмена</button>
+        <button type="button" className="ps-danger-button" disabled={busy} onClick={async()=>{if(!confirmRemove)return;setBusy(true);try{await rpc.call('remove',{id:confirmRemove.id,revision:data.revision});setSelected(null);setConfirmRemove(null);clearSubRoute();refresh();}catch(e){report(e);}finally{setBusy(false);}}}>{busy?'Удаление…':'Убрать пространство'}</button>
+      </div>
+    </DialogContent>
+  </Dialog>
   </>:<div className="ps-welcome"><h2>Одно пространство для связанной работы</h2><p>Объедините проекты, выберите основной и добавьте общие инструкции. Один проект может входить в несколько пространств.</p><p className="ps-muted">Настройки хранятся в BB. Папки .bb/chats и копии истории не создаются.</p></div>}
   </main></div>}</div>;
 }

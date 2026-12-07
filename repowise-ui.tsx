@@ -7,6 +7,7 @@ import { SettingsSection,SettingsError } from './settings-section.tsx';
 
 export function RepowiseSettings({id,hosts,revision,dirty,autoRefresh,onAutoRefresh}:{id:string;hosts:{id:string;name:string}[];revision:number;dirty:boolean;autoRefresh:boolean;onAutoRefresh:(value:boolean)=>void}){
   const rpc=useRpc<typeof rpcContract>(),[hostId,setHostId]=useState(hosts[0]?.id??'');
+  useEffect(()=>{if(hosts.length&&!hosts.some(h=>h.id===hostId))setHostId(hosts[0]!.id);},[hosts,hostId]);
   const [status,setStatus]=useState<z.infer<typeof repowiseStatus>|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false),[starting,setStarting]=useState(false);
   const [software,setSoftware]=useState<z.infer<typeof repowiseSoftware>|null>(null),[softwareLoading,setSoftwareLoading]=useState(false),[softwareError,setSoftwareError]=useState(''),[installing,setInstalling]=useState(false);
   const [installError,setInstallError]=useState('');
@@ -15,7 +16,12 @@ export function RepowiseSettings({id,hosts,revision,dirty,autoRefresh,onAutoRefr
   const refreshSoftware=useCallback((checkLatest=false)=>{if(!hostId)return;const token=++softwareGeneration.current;setSoftwareLoading(true);setSoftwareError('');void rpc.call('repowise_software',{hostId,checkLatest}).then(value=>{if(token===softwareGeneration.current)setSoftware(value);},cause=>{if(token===softwareGeneration.current)setSoftwareError(String(cause));}).finally(()=>{if(token===softwareGeneration.current)setSoftwareLoading(false);});},[rpc,hostId]);
   useEffect(()=>{setStatus(null);refresh();return()=>{generation.current++;};},[refresh]);
   useEffect(()=>{setSoftware(null);setInstallError('');refreshSoftware();return()=>{softwareGeneration.current++;};},[refreshSoftware]);
-  useRealtime('repowise-changed',useCallback(()=>{refresh();if(!installing)refreshSoftware();},[refresh,refreshSoftware,installing]));
+  useRealtime('repowise-changed',useCallback((payload:unknown)=>{
+    const event=payload&&typeof payload==='object'?payload as {id?:string;hostId?:string}:{};
+    if(event.hostId&&event.hostId!==hostId)return;
+    if(!event.id||event.id===id)refresh();
+    if(!event.id&&!installing)refreshSoftware();
+  },[id,hostId,refresh,refreshSoftware,installing]));
   useEffect(()=>{if(!status?.busy)return;const timer=setInterval(refresh,3000);return()=>clearInterval(timer);},[status?.busy,refresh]);
   const busy=starting||installing||status?.busy,ready=status?.roots.filter(root=>root.indexed).length??0;
   const prepare=async()=>{setStarting(true);setError('');try{await rpc.call('repowise_sync',{id,hostId,revision});refresh();}catch(cause){setError(String(cause));}finally{setStarting(false);}};

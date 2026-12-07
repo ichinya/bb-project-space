@@ -1,5 +1,5 @@
 import type { PluginBbSdk,PluginDispatchInput } from '@get-bb/plugin-sdk';
-import type { Space } from './model.ts';
+import { contextForSpace, type Project, type Space } from './model.ts';
 import { readThreadBinding } from './threads.ts';
 
 type Blocks=PluginDispatchInput['blocks'];
@@ -21,7 +21,12 @@ type InheritOptions={replaceLaunch?:boolean;replaceExisting?:boolean};
 const placementVersion=(metadata:Metadata)=>JSON.stringify([metadata.spaceId,metadata.threadScope,metadata.bindingOrigin]);
 
 /** Materialize missing placement before agent configuration; explicit moves always win. */
-export function makeThreadInheritance(sdk:Pick<PluginBbSdk,'threads'>,spaces:()=>Space[],changed:()=>void) {
+export function makeThreadInheritance(
+  sdk:Pick<PluginBbSdk,'threads'>&Partial<Pick<PluginBbSdk,'environments'>>,
+  spaces:()=>Space[],
+  changed:()=>void,
+  getProjects?:()=>Promise<Project[]>,
+) {
   const pending=new Map<string,Promise<Awaited<ReturnType<typeof resolve>>>>();
   async function sourceOf(thread:Thread,input?:Blocks):Promise<string|null> {
     if(thread.sourceThreadId||thread.parentThreadId)return thread.sourceThreadId??thread.parentThreadId;
@@ -31,6 +36,20 @@ export function makeThreadInheritance(sdk:Pick<PluginBbSdk,'threads'>,spaces:()=
       return continuationSource(first.data.input as Blocks);
     }
     return input?continuationSource(input):null;
+  }
+  async function mapForTarget(space:Space,target:Thread,sourceThread:Thread|null,source:Metadata):Promise<Metadata[string]|undefined> {
+    if(target.environmentId&&sdk.environments&&getProjects){
+      try{
+        const environment=await sdk.environments.get({environmentId:target.environmentId});
+        if(environment.path){
+          const projects=await getProjects();
+          const activeProjects=projects.map(p=>p.id===target.projectId?{...p,sources:[{hostId:environment.hostId,path:environment.path!},...p.sources.filter(s=>s.hostId!==environment.hostId)]}:p);
+          return contextForSpace(space,activeProjects,target.projectId,environment.hostId).instructions;
+        }
+      }catch{/* Keep inherited fallback when environment/project context is unavailable yet. */}
+    }
+    if(sourceThread&&sourceThread.projectId!==target.projectId)return undefined;
+    return source.workspaceMap!==undefined?structuredClone(source.workspaceMap):undefined;
   }
   async function resolve(threadId:string,input?:Blocks,options:InheritOptions={}) {
     let own=await sdk.threads.getPluginMetadata({threadId});
@@ -46,11 +65,18 @@ export function makeThreadInheritance(sdk:Pick<PluginBbSdk,'threads'>,spaces:()=
       if(!sourceThreadId||seen.has(sourceThreadId))return unchanged();seen.add(sourceThreadId);
       const source=await sdk.threads.getPluginMetadata({threadId:sourceThreadId}),binding=readThreadBinding(source);
       if(binding){
-        if(binding.spaceId!==null&&!spaces().some(space=>space.id===binding.spaceId&&space.projectIds.includes(target.projectId)))return unchanged();
+        const matchedSpace=binding.spaceId===null?undefined:spaces().find(space=>space.id===binding.spaceId&&space.projectIds.includes(target.projectId));
+        if(binding.spaceId!==null&&!matchedSpace)return unchanged();
+        let sourceThread:Thread|null=null;
+        if(matchedSpace){try{sourceThread=await sdk.threads.get({threadId:sourceThreadId});}catch{}}
+        const workspaceMap=matchedSpace?await mapForTarget(matchedSpace,target,sourceThread,source):undefined;
         // Check again after source lookups so a concurrent explicit move is preserved.
         own=await sdk.threads.getPluginMetadata({threadId});if(placementVersion(own)!==initialPlacement||(hasPlacement(own)&&!canReplace(own)))return unchanged();
         const set:Metadata={spaceId:binding.spaceId,threadScope:binding.scope,bindingOrigin:'inherited',inheritedFrom:sourceThreadId};
-        if(binding.spaceId!==null)for(const key of ['spaceSnapshot','workspaceMap'])if(source[key]!==undefined)set[key]=structuredClone(source[key]);
+        if(binding.spaceId!==null){
+          if(source.spaceSnapshot!==undefined)set.spaceSnapshot=structuredClone(source.spaceSnapshot);
+          if(workspaceMap!==undefined)set.workspaceMap=workspaceMap;
+        }
         await sdk.threads.updatePluginMetadata({threadId,set,remove:['spaceSnapshot','workspaceMap'].filter(key=>!(key in set))});changed();
         return {threadId,changed:true,sourceThreadId,binding};
       }

@@ -1,17 +1,18 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash,randomUUID } from 'node:crypto';
 import { workspaceCommand,workspaceMcp,mcpJson,type WorkspaceOptions } from './workspace-process.ts';
 import type { z } from 'zod';
 import { workspaceRequest,workspaceStatus,workspaceSyncResult } from './workspace-contract.ts';
 import { registeredProject,type Registered } from './workspace-registry.ts';
+import { folderIdentity } from './folder-project.ts';
 
 type Request=z.infer<typeof workspaceRequest>;
 type Status=z.infer<typeof workspaceStatus>;
 type Config=Record<string,unknown>&{name:string;groups?:string[]};
 type Member={path:string;group:string;owners:string[];original:boolean};
 type State={members:Member[]};
-const key=(value:string)=>process.platform==='win32'?path.resolve(value.replace(/^\\\\\?\\/,'')).toLowerCase():path.resolve(value);
+const key=(value:string)=>process.platform==='win32'?folderIdentity(value):path.resolve(value);
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 
 async function directoryAt(location:string):Promise<string|null> {
@@ -51,7 +52,8 @@ async function updateGroups(root:string,groups:string[],dataDir:string) {
   const current=await configAt(root);if(!current.config)throw new Error('Конфиг не создан командой export.');
   if(JSON.stringify(current.config.groups??[])===JSON.stringify(groups))return;
   await fs.mkdir(path.join(dataDir,'config-backups'),{recursive:true});
-  await fs.writeFile(path.join(dataDir,'config-backups',randomUUID()+'.json'),JSON.stringify({path:current.file,content:current.raw}),{flag:'wx'});
+  const backup=path.join(dataDir,'config-backups',createHash('sha256').update(key(current.file)).digest('hex')+'.json');
+  try{await fs.writeFile(backup,JSON.stringify({path:current.file,content:current.raw}),{flag:'wx'});}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
   if((await fs.readFile(current.file,'utf8'))!==current.raw)throw new Error('Конфиг изменился параллельно. Повторите синхронизацию.');
   const temp=current.file+'.project-spaces-'+randomUUID();
   try {await fs.writeFile(temp,JSON.stringify({...current.config,groups},null,2)+'\n',{flag:'wx'});const check=await fs.lstat(current.file);if(check.isSymbolicLink())throw new Error('Конфиг заменён ссылкой.');await fs.rename(temp,current.file);}finally{await fs.rm(temp,{force:true});}
@@ -68,7 +70,7 @@ export async function inspectWorkspace(request:Request,options:WorkspaceOptions)
     const projects=await registered(options);
     const folders=await Promise.all(request.roots.map(async root=>{
       const result={...root,exists:false,initialized:false,groups:[] as string[],configPath:path.join(root.path,'.ai-workspace.json'),configExists:false,configGroups:[] as string[],error:null as string|null};
-      try {const canonical=await fs.realpath(root.path);if(!(await fs.stat(canonical)).isDirectory())throw new Error('Путь не является папкой.');result.exists=true;const project=registeredProject(projects,canonical);result.initialized=!!project;result.groups=project?.groups.map(g=>g.name)??[];const config=await configAt(canonical);result.configExists=!!config.config;result.configGroups=config.config?.groups??[];validateSharedPaths(config.config);}catch(error){result.error=message(error);}return result;
+      try {const canonical=await fs.realpath(root.path);if(!(await fs.stat(canonical)).isDirectory())throw new Error('Путь не является папкой.');result.exists=true;result.configPath=path.join(canonical,'.ai-workspace.json');const project=registeredProject(projects,canonical);result.initialized=!!project;result.groups=project?.groups.map(g=>g.name)??[];const config=await configAt(canonical);result.configExists=!!config.config;result.configGroups=config.config?.groups??[];validateSharedPaths(config.config);}catch(error){result.error=message(error);}return result;
     }));
     return {available:true,version,group:request.group,error:null,folders};
   }catch(error){return {available:false,version,group:request.group,error:message(error),folders:[]};}
@@ -78,7 +80,7 @@ export async function synchronizeWorkspace(request:Request,dataDir:string,option
   const stateFile=path.join(dataDir,'workspace-memberships.json');
   let state:State={members:[]};try{state=JSON.parse(await fs.readFile(stateFile,'utf8'));}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
   await fs.mkdir(dataDir,{recursive:true});
-  const persist=async()=>{const temp=stateFile+'.tmp';await fs.writeFile(temp,JSON.stringify(state,null,2));await fs.rename(temp,stateFile);};
+  const persist=async()=>{const temp=stateFile+'.'+randomUUID();try{await fs.writeFile(temp,JSON.stringify(state,null,2),{flag:'wx'});await fs.rename(temp,stateFile);}finally{await fs.rm(temp,{force:true});}};
   const results:z.infer<typeof workspaceSyncResult>['results']=[];
   const projects=await registered(options);
   const desired=new Set<string>();
@@ -125,7 +127,9 @@ export async function synchronizeWorkspace(request:Request,dataDir:string,option
         if(config.config){
           await updateGroups(canonical,(config.config.groups??[]).filter(g=>g!==member.group),dataDir);
           await workspaceCommand(['init'],{...options,cwd:canonical});
-        }else await workspaceCommand(['leave',member.group],{...options,cwd:canonical});
+        }else if(registeredProject(await registered(options),canonical)?.groups.some(g=>g.name===member.group)){
+          await workspaceCommand(['leave',member.group],{...options,cwd:canonical});
+        }
       }
       member.owners=otherOwners;if(!otherOwners.length)state.members=state.members.filter(m=>m!==member);await persist();
       results.push({path:member.path,ok:true,message:'Старая привязка пространства снята. Файлы и регистрация сохранены.'});

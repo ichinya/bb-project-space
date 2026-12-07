@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { runProcessCommand } from './process-runner.ts';
 
 export type WorkspaceOptions={cwd:string;signal?:AbortSignal;env?:NodeJS.ProcessEnv;binary?:string;spawn?:typeof spawn};
 function environment(options:WorkspaceOptions) {
@@ -7,14 +8,16 @@ function environment(options:WorkspaceOptions) {
   delete env.AI_WORKSPACE_SCOPE_GROUP;delete env.AI_WORKSPACE_SCOPE_PROJECT;return env;
 }
 export function workspaceCommand(args:string[],options:WorkspaceOptions):Promise<string> {
-  return new Promise((resolve,reject)=>{
-    const child=(options.spawn??spawn)(options.binary??'ai-workspace',args,{cwd:options.cwd,env:environment(options),shell:false,windowsHide:true,signal:options.signal});
-    let stdout='',stderr='',settled=false;
-    const finish=(error?:Error)=>{if(settled)return;settled=true;clearTimeout(timer);error?reject(error):resolve(stdout);};
-    const timer=setTimeout(()=>{child.kill();finish(new Error('ai-workspace: превышено время ожидания команды.'));},20000);
-    child.stdout.on('data',chunk=>{stdout+=chunk;if(stdout.length>1024*1024){child.kill();finish(new Error('ai-workspace: слишком большой ответ.'));}});
-    child.stderr.on('data',chunk=>{stderr=(stderr+chunk).slice(-4000);});
-    child.on('error',finish);child.on('close',code=>finish(code===0?undefined:new Error(stderr.trim()||`ai-workspace завершился с кодом ${code}`)));
+  return runProcessCommand(options.binary??'ai-workspace',args,{
+    cwd:options.cwd,
+    env:environment(options),
+    signal:options.signal,
+    timeoutMs:20000,
+    spawn:options.spawn,
+    maxStdoutBytes:1024*1024,
+    stderrLimit:4000,
+    timeoutMessage:'ai-workspace: превышено время ожидания команды.',
+    formatExitError:(code,_stdout,stderr)=>stderr==='OUTPUT_LIMIT'?'ai-workspace: слишком большой ответ.':stderr.trim()||`ai-workspace завершился с кодом ${code}`,
   });
 }
 
@@ -29,7 +32,7 @@ export function workspaceMcp(method:'tools/list'|'tools/call',params:Record<stri
       // A bridge can exit while inherited stdio handles remain open in an owner.
       // Wait for our child to exit, then close only our pipes; never kill the owner.
       const complete=(failure=error)=>{if(completed)return;completed=true;clearTimeout(force);child.stdout.destroy();child.stderr.destroy();child.stdin.destroy();failure?reject(failure):resolve(result);};
-      const force=setTimeout(()=>{child.kill('SIGKILL');complete(error??new Error('ai-workspace MCP: не удалось завершить мост за 2 секунды.'));},2000);
+      const force=setTimeout(()=>{child.kill('SIGKILL');complete(error);},2000);
       child.once('exit',()=>complete());child.once('close',()=>complete());
       if(child.exitCode!==null||child.signalCode!==null)complete();else{child.stdin.end();child.kill();}
     };

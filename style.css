@@ -57,8 +57,15 @@
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
-.ps-browser-complete > svg {
+.ps-browser-complete > svg,
+.ps-browser-complete > [data-icon-root] {
   width: 16px;
   height: 16px;
   flex-shrink: 0;
 }
+.ps-host-badge{margin-left:0;flex-shrink:0}
+.ps-confirm-dialog{width:min(440px,calc(100vw - 32px));color:var(--foreground);background:var(--background)}
+.ps-dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.ps-dialog-actions button{padding:8px 12px;border:1px solid var(--border);border-radius:6px;background:var(--secondary);color:var(--secondary-foreground);cursor:pointer;font:inherit}
+.ps-dialog-actions button.ps-danger-button{background:var(--destructive);color:var(--destructive-foreground,var(--primary-foreground));border-color:var(--destructive)}
+.ps-dialog-actions button:disabled{opacity:.5;cursor:default}

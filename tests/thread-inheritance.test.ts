@@ -101,9 +101,27 @@ test('dispatch hook persists the inherited binding before agent configuration an
     const ctx=makeMessageDispatchHookContext({thread:{id:'thr_new',sourceThreadId:null,parentThreadId:null},initiator:'user',input:{blocks:continued(),text:'Continue from @thread:thr_source\nпроверь'}});
     assert.deepEqual(await harness.inspection.registrations.hooks['message.dispatch']!(ctx),{action:'proceed'});
     const config=await harness.behavior.resolveAgentConfiguration(makePluginAgentConfigurationContext({thread:{id:'thr_new'},project:{id:'api'},pluginMetadata:f.metadata.get('thr_new')!}));
-    assert.match(config.instructions,/shared workspace thread/);assert.equal(config.tools.length,2);
+    assert.match(config.instructions??'',/shared workspace thread/);assert.equal(config.tools.length,2);
     const binding=await harness.behavior.callRpc('thread_bindings',{threadIds:['thr_new']});
     assert.deepEqual(binding,{bindings:[{threadId:'thr_new',spaceId:space.id,scope:'space'}]});
     assert.equal(f.metadata.get('thr_new')!.threadScope,'space');
   }finally{await harness.lifecycle.dispose();}
+});
+
+test('cross-project inheritance recomputes target workspaceMap from environment and clears stale source maps otherwise',async()=>{
+  const multi:Space={...space,projectIds:['api','web']};
+  const f=fixture();
+  f.add('thr_source',threadMetadata(multi,'space','source map for api'));
+  f.add('thr_child',{},{parentThreadId:'thr_source',projectId:'web',environmentId:'env-web'});
+  f.add('thr_no_env',{},{parentThreadId:'thr_source',projectId:'web',environmentId:null});
+  const environments={async get({environmentId}:{environmentId:string}){assert.equal(environmentId,'env-web');return {id:'env-web',hostId:'h',path:'/worktrees/web'};}} as unknown as PluginBbSdk['environments'];
+  const inherit=makeThreadInheritance({threads:f.threads,environments},()=>[multi],()=>{},async()=>[{id:'api',name:'API',sources:[{hostId:'h',path:'/api'}]},{id:'web',name:'Web',sources:[{hostId:'h',path:'/web'}]}]);
+  const res=await inherit('thr_child');
+  assert.equal(res.changed,true);
+  assert.match(String(f.metadata.get('thr_child')!.workspaceMap),/\/worktrees\/web/);
+  assert.doesNotMatch(String(f.metadata.get('thr_child')!.workspaceMap),/^source map for api$/);
+  const plain=makeThreadInheritance({threads:f.threads},()=>[multi],()=>{});
+  const noEnvRes=await plain('thr_no_env');
+  assert.equal(noEnvRes.changed,true);
+  assert.equal(f.metadata.get('thr_no_env')!.workspaceMap,undefined);
 });

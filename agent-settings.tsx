@@ -1,5 +1,5 @@
 import { useCallback,useEffect,useRef,useState } from 'react';
-import { useRpc,useRealtime } from '@get-bb/plugin-sdk/app';
+import { experimental_copyToClipboard as copyToClipboard,useRpc,useRealtime } from '@get-bb/plugin-sdk/app';
 import type { rpcContract } from './server.ts';
 import type { z } from 'zod';
 import type { agentsResult } from './agents-contract.ts';
@@ -9,6 +9,7 @@ import { SettingsSection,SettingsError } from './settings-section.tsx';
 
 export function AgentSettings({space,dirty,hosts,revision,onHosts}:{space:Space;dirty:boolean;hosts:{id:string;name:string}[];revision:number;onHosts:(hosts:string[])=>void}){
   const rpc=useRpc<typeof rpcContract>(),[hostId,setHostId]=useState(hosts[0]?.id??'');
+  useEffect(()=>{if(hosts.length&&!hosts.some(h=>h.id===hostId))setHostId(hosts[0]!.id);},[hosts,hostId]);
   const [state,setState]=useState<{busy:boolean;error:string|null;last:z.infer<typeof agentsResult>|null}|null>(null);
   const generation=useRef(0);
   const refresh=useCallback(()=>{if(!hostId)return;const token=++generation.current;void rpc.call('agents_status',{hostId}).then(value=>{if(token===generation.current)setState(value);},cause=>{if(token===generation.current)setError(String(cause));});},[rpc,hostId,revision]);
@@ -16,10 +17,11 @@ export function AgentSettings({space,dirty,hosts,revision,onHosts}:{space:Space;
   useRealtime('agents-changed',refresh);
   useEffect(()=>{if(!state?.busy)return;const timer=setInterval(refresh,2000);return()=>clearInterval(timer);},[state?.busy,refresh]);
   const [copied,setCopied]=useState(false),[error,setError]=useState('');
+  useEffect(()=>setCopied(false),[space.id,space.instructions,space.contextGroup]);
   const enabled=space.agentsHosts?.includes(hostId)??false;
   const failures=state?.last?.results.filter(row=>row.status==='error').length??0;
   const update=async()=>{setError('');try{await rpc.call('agents_sync',{hostId,revision});refresh();}catch(cause){setError(String(cause));}};
-  const copy=async()=>{setError('');try{await navigator.clipboard.writeText(agentsMarkdown(space));setCopied(true);}catch{setError('Не удалось скопировать. Выделите текст инструкции ниже.');}};
+  const copy=async()=>{setError('');setCopied(false);if(await copyToClipboard({text:agentsMarkdown(space)}))setCopied(true);else setError('Не удалось скопировать. Выделите текст инструкции ниже.');};
   return <SettingsSection title="Подключение к агентам" summary={error||state?.error||failures?<span className="ps-settings-error">AGENTS.md: ошибка · раскройте раздел</span>:space.contextGroup?'BB · Repowise + ai-workspace':'BB · Repowise'}>
     <p>В тредах этого пространства BB автоматически выдаёт инструменты и инструкции каждому провайдеру агента.</p>
     <ul><li><code>project_spaces_repowise</code> — код, зависимости и изменения во всех папках на устройстве треда.</li><li><code>project_spaces_workspace</code> — общие материалы ai-workspace{space.contextGroup?' в группе '+space.contextGroup:': сначала задайте группу в общем контексте'}.</li></ul>

@@ -64,6 +64,7 @@
 .pst-pr-link>[data-icon-root] { width:16px; height:16px; }
 .pst-row .pst-pr-link:hover { color:var(--foreground); background:var(--state-hover,var(--accent)); }
 .pst-trailing { display:flex; align-items:center; justify-content:flex-end; gap:4px; height:100%; flex-shrink:0; }
+.pst-shortcut { display:inline-flex; align-items:center; justify-content:center; padding:0 4px; border:1px solid var(--border); border-radius:4px; background:var(--muted); color:var(--muted-foreground); font-family:inherit; font-size:10px; line-height:16px; }
 .pst-indicators { display:grid; align-items:center; flex-shrink:0; }
 .pst-indicators>.pst-status,.pst-indicators>.pst-row-actions { grid-area:1/1; justify-self:end; }
 .pst-status { display:flex; align-items:center; justify-content:center; gap:4px; min-width:16px; padding-right:6px; color:var(--subtle-foreground,var(--muted-foreground)); }

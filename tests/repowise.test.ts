@@ -10,6 +10,7 @@ import { contextRoots,contextSpace } from '../space-context.ts';
 import type { Space } from '../model.ts';
 import { repowiseEnvironment } from '../repowise-process.ts';
 import { checkoutFingerprints } from '../repowise-freshness.ts';
+import { folderFlavor } from '../folder-project.ts';
 const space:Space={id:'1a3a9440-ab6a-4429-838d-b532e3382df2',name:'Platform',projectIds:['api','web'],primaryProjectId:'api',folders:[],instructions:'',contextGroup:'platform'};
 test('Git ownership exceptions are per-process, preserve existing overrides and list exact roots',()=>{
   const env=repowiseEnvironment({cwd:'/plugin',safePaths:['D:\\api','D:\\web'],env:{GIT_CONFIG_COUNT:'1',GIT_CONFIG_KEY_0:'core.longpaths',GIT_CONFIG_VALUE_0:'true'}});
@@ -19,7 +20,7 @@ test('repo=all uses native federation where supported and labelled fan-out other
   assert.deepEqual(repowiseCalls(repowiseQuery.parse({operation:'call',tool:'get_context',arguments:{targets:['routes.py'],repo:'/outside'}}),['api','web']).map(c=>c.params),[
     {name:'get_context',arguments:{targets:['routes.py'],repo:'api'}},{name:'get_context',arguments:{targets:['routes.py'],repo:'web'}},
   ]);
-  assert.equal(repowiseCalls(repowiseQuery.parse({operation:'call',tool:'search_codebase',arguments:{query:'users'}}),['api','web'])[0]!.params.arguments!.repo,'all');
+  assert.equal((repowiseCalls(repowiseQuery.parse({operation:'call',tool:'search_codebase',arguments:{query:'users'}}),['api','web'])[0]!.params as {arguments:{repo:string}}).arguments.repo,'all');
   assert.throws(()=>repowiseCalls(repowiseQuery.parse({operation:'call',tool:'get_context',repo:'/outside'}),['api']),/не входит/);
   assert.throws(()=>repowiseQuery.parse({operation:'call',tool:'generate_refactoring_code'}));
 });
@@ -43,6 +44,11 @@ test('absolute and traversal targets cannot bypass the selected repo scope',()=>
   guardRepowisePaths({targets:['src/main.rs','Handler.process','module:api','D:\\api\\src\\main.rs']},[{path:'D:\\api'}]);
   assert.throws(()=>guardRepowisePaths({targets:['D:\\api-other\\secret']},[{path:'D:\\api'}]),/не входит/);
   assert.throws(()=>guardRepowisePaths({scope:'../outside'},[{path:'/api'}]),/границы/);
+  assert.throws(()=>guardRepowisePaths({nested:{items:[{file:'/outside/secret.ts'}]}},[{path:'/api'}]),/не входит/);
+  assert.throws(()=>guardRepowisePaths({nested:{items:[{scope:'../outside'}]}},[{path:'/api'}]),/границы/);
+  assert.equal(folderFlavor('//network/share'),path.posix);
+  assert.equal(folderFlavor('\\\\server\\share'),path.win32);
+  assert.equal(folderFlavor('\\\\?\\UNC\\server\\share'),path.win32);
 });
 test('an unavailable folder does not prevent checking the other selected folders',async()=>{
   const temp=await fs.mkdtemp(path.join(os.tmpdir(),'project-spaces-repowise-missing-'));
@@ -147,6 +153,7 @@ test('workspace timeout preserves usable indexes, last success and stage, then r
     assert.equal(status.prepared,true);assert.equal(status.updatedAt,1);assert.equal(status.stale,true);
     const overview=await queryRepowise(request,{operation:'call',repo:'all',tool:'get_overview'},data,options);
     assert.match(JSON.stringify(overview),/"stale":true.+"answer":"saved"/);
+    await assert.rejects(()=>queryRepowise(request,{operation:'call',repo:'all',tool:'get_context'},data,options),/Последнее обновление индекса завершилось с ошибкой/);
     const result=await synchronizeRepowise(request,data,options);
     assert.equal(result.prepared,true);assert.equal(result.stale,false);assert.equal(result.error,null);
     const commands=(await fs.readFile(calls,'utf8')).trim().split('\n').map(line=>JSON.parse(line));

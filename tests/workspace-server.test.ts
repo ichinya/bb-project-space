@@ -26,11 +26,15 @@ test('agent integration binds the current space group to the actual environment 
     assert.match(JSON.stringify(result),/workspace_context/);assert.doesNotMatch(JSON.stringify(result),/project_file_write/);
     assert.doesNotMatch(JSON.stringify(result),/inputSchema/);
     const one=await harness.behavior.callAgentTool('project_spaces_workspace',{operation:'list_tools',tool:'workspace_context'},{threadId:'thread',projectId:'p'});assert.match(JSON.stringify(one),/inputSchema/);assert.doesNotMatch(JSON.stringify(one),/workspace_search/);
-    const count=harness.inspection.experimental_hostRpcCalls.length;await assert.rejects(()=>harness.behavior.callAgentTool('project_spaces_workspace',{operation:'list_tools',tool:'project_file_write'},{threadId:'thread',projectId:'p'}),/инструмент чтения/);assert.equal(harness.inspection.experimental_hostRpcCalls.length,count);
-    await assert.rejects(()=>harness.behavior.callAgentTool('project_spaces_workspace',{operation:'call',tool:'project_file_write',arguments:{}},{threadId:'thread',projectId:'p'}),/инструмент чтения/);
+    const count=harness.inspection.experimental_hostRpcCalls.length;
+    const blockedList=await harness.behavior.callAgentTool('project_spaces_workspace',{operation:'list_tools',tool:'project_file_write'},{threadId:'thread',projectId:'p'});
+    assert.equal(typeof blockedList==='object'&&blockedList.isError,true);assert.match(JSON.stringify(blockedList),/инструмент чтения/);assert.equal(harness.inspection.experimental_hostRpcCalls.length,count);
+    const blockedCall=await harness.behavior.callAgentTool('project_spaces_workspace',{operation:'call',tool:'project_file_write',arguments:{}},{threadId:'thread',projectId:'p'});
+    assert.equal(typeof blockedCall==='object'&&blockedCall.isError,true);assert.match(JSON.stringify(blockedCall),/инструмент чтения/);
     await assert.rejects(()=>harness.behavior.callRpc('workspace_sync',{id:space.id,hostId:'source-host',revision:0}),/Настройки изменились/);
     await harness.behavior.callRpc('remove',{id:space.id,revision:2});
     const removed=await harness.behavior.resolveAgentConfiguration(context);assert.equal(removed.tools.length,0);
-    await assert.rejects(()=>harness.behavior.callAgentTool('project_spaces_workspace',{operation:'context'},{threadId:'thread',projectId:'p'}),/Пространство недоступно/);
+    const removedCall=await harness.behavior.callAgentTool('project_spaces_workspace',{operation:'context'},{threadId:'thread',projectId:'p'});
+    assert.equal(typeof removedCall==='object'&&removedCall.isError,true);assert.match(JSON.stringify(removedCall),/Пространство недоступно/);
   }finally{await harness.lifecycle.dispose();}
 });

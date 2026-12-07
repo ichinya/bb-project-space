@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { defineRpcContract, type BbPluginApi } from '@get-bb/plugin-sdk';
+import { cliCommand, defineCli, defineRpcContract, PluginCliError, type BbPluginApi } from '@get-bb/plugin-sdk';
 import { z } from 'zod';
 import { spaceSchema, validateSpace, contextForSpace, type Space } from './model.ts';
 import { readThreadBinding } from './threads.ts';
@@ -42,7 +42,8 @@ export default async function plugin(bb:BbPluginApi){
   host.experimental_onSignal('repowise_finished',({hostId,payload})=>{
     bb.realtime.publish('repowise-changed',{id:payload.id,hostId});
   });
-  const disposeContext=new AbortController();bb.onDispose(()=>disposeContext.abort());
+  let startupTimer:ReturnType<typeof setImmediate>|undefined;
+  const disposeContext=new AbortController();bb.onDispose(()=>{if(startupTimer)clearImmediate(startupTimer);disposeContext.abort();});
   const db=bb.storage.database();
   db.exec('CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL); INSERT OR IGNORE INTO state VALUES (1,0)');
   const read=():Space[]=>(db.prepare('SELECT data FROM spaces ORDER BY id').all() as {data:string}[]).map(r=>spaceSchema.parse(JSON.parse(r.data)));
@@ -62,11 +63,14 @@ export default async function plugin(bb:BbPluginApi){
   }
   const addFolderProject=makeFolderProjectAdder(bb.sdk);
   const transfer=makeThreadTransfer(bb.sdk,read,projects,()=>bb.realtime.publish('thread-bindings-changed',{}));
-  const inheritThread=makeThreadInheritance(bb.sdk,read,()=>bb.realtime.publish('thread-bindings-changed',{}));
-  bb.events.on('thread.created',({thread})=>{if(thread.sourceThreadId||thread.parentThreadId)return inheritThread(thread.id).then(()=>undefined);});
+  const inheritThread=makeThreadInheritance(bb.sdk,read,()=>bb.realtime.publish('thread-bindings-changed',{}),projects);
+  bb.events.on('thread.created',({thread})=>{if(thread.sourceThreadId||thread.parentThreadId)return inheritThread(thread.id).then(()=>undefined,cause=>bb.log.debug('Thread inheritance skipped: '+String(cause)));});
   bb.experimental_hooks.on('message.dispatch',async ctx=>{
     const continued=ctx.initiator==='user'&&!!continuationSource(ctx.input.blocks);
-    if(ctx.thread.sourceThreadId||ctx.thread.parentThreadId||continued)await inheritThread(ctx.thread.id,ctx.initiator==='user'?ctx.input.blocks:undefined,{replaceLaunch:continued});
+    if(ctx.thread.sourceThreadId||ctx.thread.parentThreadId||continued){
+      try{await inheritThread(ctx.thread.id,ctx.initiator==='user'?ctx.input.blocks:undefined,{replaceLaunch:continued});}
+      catch(cause){bb.log.debug('Thread inheritance skipped: '+String(cause));}
+    }
     return {action:'proceed'};
   });
   async function repowiseInput(id:string,hostId:string,projectId?:string,environmentPath?:string|null){
@@ -112,7 +116,7 @@ export default async function plugin(bb:BbPluginApi){
     repowise_status:async({id,hostId}:{id:string;hostId:string})=>repowiseState(await repowiseInput(id,hostId),hostId),
     repowise_sync:async({id,hostId,revision:expected}:{id:string;hostId:string;revision:number})=>{if(expected!==revision())throw new Error('Настройки изменились. Обновите страницу.');return {started:await startRepowise(await repowiseInput(id,hostId),hostId)};},
     thread_transfer:transfer,
-    project_from_folder:async(input:z.input<typeof folderProjectInput>)=>{const result=await addFolderProject(input),p=result.project;bb.realtime.publish('catalog-changed',{});return {project:{id:p.id,name:p.name,githubUrl:githubRepositoryUrl(p.gitRemoteUrl),repository:gitRepository(p.gitRemoteUrl),sources:p.sources.map(s=>({hostId:s.hostId,path:s.path}))},reused:result.reused};},
+    project_from_folder:async(input:z.input<typeof folderProjectInput>)=>{const result=await addFolderProject(input),p=result.project;bb.realtime.publish('catalog-changed',{});return {project:{id:p.id,name:p.name,githubUrl:githubRepositoryUrl(p.gitRemoteUrl),repository:gitRepository(p.gitRemoteUrl),sources:p.sources.filter(s=>s.type==='local_path').map(s=>({hostId:s.hostId,path:s.path}))},reused:result.reused};},
     workspace_software:async({hostId,checkLatest}:{hostId:string;checkLatest:boolean})=>host.call('software',{checkLatest},{hostId,timeoutMs:120000}),
     workspace_install:async({hostId}:{hostId:string})=>{const result=await host.call('install',{},{hostId,timeoutMs:300000});bb.realtime.publish('workspace-changed',{hostId});return result;},
     workspace_status:async({id,hostId}:{id:string;hostId:string})=>host.call('inspect',await workspaceInput(id,hostId),{hostId,timeoutMs:60000}),
@@ -130,8 +134,8 @@ export default async function plugin(bb:BbPluginApi){
       ]));
       return {spaces,projects:projectList,hosts,revision:revision(),workspaceFolderCounts};
     },
-    save:async({space,revision:expected}:{space:Space;revision:number})=>{if(syncing.has(space.id))throw new Error('Дождитесь синхронизации ai-workspace.');validateSpace(space,await projects());const previous=read().find(row=>row.id===space.id);mutate(expected,()=>{db.prepare('INSERT OR REPLACE INTO spaces VALUES (?,?)').run(space.id,JSON.stringify(space));});for(const hostId of new Set([...(previous?.agentsHosts??[]),...(space.agentsHosts??[])]))refreshAgents(hostId);return space;},
-    remove:async({id,revision:expected}:{id:string;revision:number})=>{if(syncing.has(id))throw new Error('Дождитесь синхронизации ai-workspace.');const previous=read().find(row=>row.id===id);let removed=false;mutate(expected,()=>{removed=db.prepare('DELETE FROM spaces WHERE id=?').run(id).changes>0;});for(const hostId of previous?.agentsHosts??[])refreshAgents(hostId);return {removed};},
+    save:async({space,revision:expected}:{space:Space;revision:number})=>{if(syncing.has(space.id))throw new Error('Дождитесь синхронизации ai-workspace.');validateSpace(space,await projects());let previous:Space|undefined;mutate(expected,()=>{if(syncing.has(space.id))throw new Error('Дождитесь синхронизации ai-workspace.');previous=read().find(row=>row.id===space.id);db.prepare('INSERT OR REPLACE INTO spaces VALUES (?,?)').run(space.id,JSON.stringify(space));});for(const hostId of new Set([...(previous?.agentsHosts??[]),...(space.agentsHosts??[])]))refreshAgents(hostId);return space;},
+    remove:async({id,revision:expected}:{id:string;revision:number})=>{if(syncing.has(id))throw new Error('Дождитесь синхронизации ai-workspace.');let previous:Space|undefined,removed=false;mutate(expected,()=>{if(syncing.has(id))throw new Error('Дождитесь синхронизации ai-workspace.');previous=read().find(row=>row.id===id);removed=db.prepare('DELETE FROM spaces WHERE id=?').run(id).changes>0;});for(const hostId of previous?.agentsHosts??[])refreshAgents(hostId);return {removed};},
     context:async({id,projectId,hostId}:{id:string;projectId:string;hostId:string})=>{const space=read().find(s=>s.id===id);if(!space)throw new Error('Пространство не найдено.');const catalog=await projects();validateSpace(space,catalog);return contextForSpace(space,catalog,projectId,hostId);},
     thread_bindings:async({threadIds}:{threadIds:string[]})=>{
       if(!threadIds.length)return {bindings:[]};
@@ -140,36 +144,41 @@ export default async function plugin(bb:BbPluginApi){
     },
   };
   bb.rpc.register(rpcContract,handlers,{experimental_discoverable:true,experimental_description:'Project Spaces: related projects, folders and shared context. Removing a space preserves all projects, files and chats.'});
-  for(const hostId of new Set(read().flatMap(space=>space.agentsHosts??[])))refreshAgents(hostId);
+  startupTimer=setImmediate(()=>{startupTimer=undefined;if(disposeContext.signal.aborted)return;for(const hostId of new Set(read().flatMap(space=>space.agentsHosts??[])))refreshAgents(hostId);});
   const readTools=new Set(['workspace_context','workspace_read','workspace_search','workspace_search_fulltext','workspace_service_graph','workspace_events','workspace_event_details','list_groups','list_projects','project_tree','project_grep','project_context','codegraph_context','codegraph_search','codegraph_node','codegraph_status','codegraph_callers','codegraph_callees']);
   const bounded=(value:unknown)=>{const text=JSON.stringify(value);return text.length<=30000?text:JSON.stringify({truncated:true,preview:text.slice(0,27000),hint:'Запросите один repo и более узкий scope/targets. Для list_tools передайте tool.'});};
+  const toolError=(cause:unknown,signal?:AbortSignal)=>{if(signal?.aborted)throw cause;return {content:[{type:'text' as const,text:cause instanceof Error?cause.message:String(cause)}],isError:true};};
   bb.agents.registerTool({
     name:'project_spaces_repowise',description:'Read code context across every folder/repository of the current Project Space on this thread host. Start with context for aliases/index readiness. prepare starts local indexing without model calls; poll context. list_tools discovers read schemas (optional tool). call defaults to repo=all: federated tools query the workspace; other tools fan out with repo-labelled evidence. Actual active worktree replaces the base checkout; unavailable hosts are never substituted.',
     parameters:repowiseQuery.extend({operation:z.enum(['context','prepare','list_tools','call']),spaceId:z.string().uuid().optional()}),
     async execute(input,ctx){
-      const metadata=await bb.sdk.threads.getPluginMetadata({threadId:ctx.threadId});const space=contextSpace(read(),metadata,ctx.projectId,input.spaceId);
-      const thread=await bb.sdk.threads.get({threadId:ctx.threadId});if(!thread.environmentId)throw new Error('У треда нет рабочей среды.');
-      const environment=await bb.sdk.environments.get({environmentId:thread.environmentId});
-      const workspace=await repowiseInput(space.id,environment.hostId,ctx.projectId,environment.path);
-      if(input.operation==='prepare')return bounded({started:await startRepowise(workspace,environment.hostId),hint:'Проверяйте operation=context до prepared=true, busy=false, stale=false. Если busy=true, подготовка уже идёт; повторно prepare не вызывайте. Если busy=false и error задана, сообщите об ошибке и проверьте исходники.'});
-      if(input.operation==='context')return bounded(await repowiseState(workspace,environment.hostId));
-      return {content:[{type:'text' as const,text:bounded(await host.call('repowise_query',{workspace,query:{operation:input.operation,repo:input.repo,tool:input.tool,arguments:input.arguments}},{hostId:environment.hostId,signal:ctx.signal,timeoutMs:180000}))}]};
+      try{
+        const metadata=await bb.sdk.threads.getPluginMetadata({threadId:ctx.threadId});const space=contextSpace(read(),metadata,ctx.projectId,input.spaceId);
+        const thread=await bb.sdk.threads.get({threadId:ctx.threadId});if(!thread.environmentId)throw new Error('У треда нет рабочей среды.');
+        const environment=await bb.sdk.environments.get({environmentId:thread.environmentId});if(!environment.path)throw new Error('Рабочая папка недоступна.');
+        const workspace=await repowiseInput(space.id,environment.hostId,ctx.projectId,environment.path);
+        if(input.operation==='prepare')return bounded({started:await startRepowise(workspace,environment.hostId),hint:'Проверяйте operation=context до prepared=true, busy=false, stale=false. Если busy=true, подготовка уже идёт; повторно prepare не вызывайте. Если busy=false и error задана, сообщите об ошибке и проверьте исходники.'});
+        if(input.operation==='context')return bounded(await repowiseState(workspace,environment.hostId));
+        return {content:[{type:'text' as const,text:bounded(await host.call('repowise_query',{workspace,query:{operation:input.operation,repo:input.repo,tool:input.tool,arguments:input.arguments}},{hostId:environment.hostId,signal:ctx.signal,timeoutMs:180000}))}]};
+      }catch(cause){return toolError(cause,ctx.signal);}
     },
   });
   bb.agents.registerTool({
     name:'project_spaces_workspace',description:'Read ai-workspace context in this Project Space group on the thread host. Start with operation=context. list_tools returns a compact catalog; pass tool=<name> for one full schema, then call. The configured global MCP may use a different group.',
     parameters:z.object({operation:z.enum(['context','list_tools','call']),spaceId:z.string().uuid().optional(),tool:z.string().max(80).optional(),arguments:z.record(z.string(),z.unknown()).optional()}),
     async execute(input,ctx){
-      const metadata=await bb.sdk.threads.getPluginMetadata({threadId:ctx.threadId});
-      const space=contextSpace(read(),metadata,ctx.projectId,input.spaceId);if(!space.contextGroup)throw new Error('Группа пространства недоступна.');
-      const thread=await bb.sdk.threads.get({threadId:ctx.threadId});if(!thread.environmentId)throw new Error('У треда нет рабочей среды.');
-      const environment=await bb.sdk.environments.get({environmentId:thread.environmentId});if(!environment.path)throw new Error('Рабочая папка недоступна.');
-      const tool=input.operation==='context'?'workspace_context':input.tool;
-      if(input.operation==='call'&&(!tool||!readTools.has(tool)))throw new Error('Выберите инструмент чтения из list_tools.');
-      if(input.operation==='list_tools'&&tool&&!readTools.has(tool))throw new Error('Выберите инструмент чтения из list_tools.');
-      const result=await host.call('mcp',{group:space.contextGroup,cwd:environment.path,method:input.operation==='list_tools'?'tools/list':'tools/call',...(tool?{tool}:{}),arguments:input.arguments??{}},{hostId:environment.hostId,signal:ctx.signal,timeoutMs:60000});
-      if(input.operation==='list_tools')return bounded(discoverReadTools(result,readTools,tool));
-      return {content:[{type:'text' as const,text:bounded(result)}],isError:(result as {isError?:boolean})?.isError===true};
+      try{
+        const metadata=await bb.sdk.threads.getPluginMetadata({threadId:ctx.threadId});
+        const space=contextSpace(read(),metadata,ctx.projectId,input.spaceId);if(!space.contextGroup)throw new Error('Группа пространства недоступна.');
+        const thread=await bb.sdk.threads.get({threadId:ctx.threadId});if(!thread.environmentId)throw new Error('У треда нет рабочей среды.');
+        const environment=await bb.sdk.environments.get({environmentId:thread.environmentId});if(!environment.path)throw new Error('Рабочая папка недоступна.');
+        const tool=input.operation==='context'?'workspace_context':input.tool;
+        if(input.operation==='call'&&(!tool||!readTools.has(tool)))throw new Error('Выберите инструмент чтения из list_tools.');
+        if(input.operation==='list_tools'&&tool&&!readTools.has(tool))throw new Error('Выберите инструмент чтения из list_tools.');
+        const result=await host.call('mcp',{group:space.contextGroup,cwd:environment.path,method:input.operation==='list_tools'?'tools/list':'tools/call',...(tool?{tool}:{}),arguments:input.arguments??{}},{hostId:environment.hostId,signal:ctx.signal,timeoutMs:60000});
+        if(input.operation==='list_tools')return bounded(discoverReadTools(result,readTools,tool));
+        return {content:[{type:'text' as const,text:bounded(result)}],isError:(result as {isError?:boolean})?.isError===true};
+      }catch(cause){return toolError(cause,ctx.signal);}
     },
   });
   bb.agents.configure(ctx=>{
@@ -182,7 +191,7 @@ export default async function plugin(bb:BbPluginApi){
     const current=space;
     const map=typeof ctx.pluginMetadata.workspaceMap==='string'?workspaceMapOnly(ctx.pluginMetadata.workspaceMap).slice(0,18000):'';
     return {tools:[...(current.contextGroup?['project_spaces_workspace']:[]),'project_spaces_repowise'],skills:['project-spaces'],instructions:[
-      'Project Spaces: this thread uses the workspace configuration snapshot saved at creation or its latest transfer. Listed paths do not grant filesystem permissions.',map,
+      'Project Spaces: this thread uses the current space rules and the workspace map saved at creation or transfer. Listed paths do not grant filesystem permissions.',map,
       ctx.pluginMetadata.threadScope==='space'?'This is a shared workspace thread. Coordinate the task across the selected projects.':'This is a project thread. Focus changes on the selected project while considering the shared workspace context.',
       space.instructions,
       agentContextInstructions(current),
@@ -190,26 +199,91 @@ export default async function plugin(bb:BbPluginApi){
       'Use BB thread storage for artifacts and temporary files. Do not export history or create .bb/chats. Read each directory\'s applicable AGENTS.md. Clean task-owned temporary build dependencies after validation; preserve requested results.',
     ].filter(Boolean).join('\n\n')};
   });
-  bb.cli.register({name:'project-spaces',summary:'List spaces and inspect shared project context',commands:[
-    {name:'thread-binding',summary:'Inspect a thread placement',usage:'bb project-spaces thread-binding <thread-id> [--json]'},
-    {name:'inherit',summary:'Restore placement from the original thread',usage:'bb project-spaces inherit <thread-id> [--replace] [--json]'},
-    {name:'repowise-status',summary:'Inspect this space on one host',usage:'bb project-spaces repowise-status <space-id> <host-id> [--json]'},
-    {name:'repowise-sync',summary:'Prepare/update space indexes without model calls or editor changes',usage:'bb project-spaces repowise-sync <space-id> <host-id> [--json]'},
-    {name:'repowise-query',summary:'Read context across a prepared space without launching an agent',usage:'bb project-spaces repowise-query <space-id> <host-id> <tool> [query] [--json]'},
-    {name:'list',summary:'List spaces and projects',usage:'bb project-spaces list [--json]'},
-    {name:'create',summary:'Group existing projects',usage:'bb project-spaces create <name> <primary-project-id> [project-id...] [--json]'},
-    {name:'context',summary:'Resolve paths on one device',usage:'bb project-spaces context <space-id> <project-id> <host-id> [--json]'}],
-    async run(argv){const [command,...args]=argv.filter(a=>a!=='--json');try{let value:unknown;
-      if(command==='list')value=await handlers.catalog();
-      else if(command==='thread-binding'&&args.length===1){const metadata=await bb.sdk.threads.getPluginMetadata({threadId:args[0]!});value={threadId:args[0],binding:readThreadBinding(metadata),storedScope:metadata.threadScope??null,bindingOrigin:metadata.bindingOrigin??null,inheritedFrom:metadata.inheritedFrom??null,metadataKeys:Object.keys(metadata)};}
-      else if(command==='inherit'&&(args.length===1||(args.length===2&&args[1]==='--replace')))value=await inheritThread(args[0]!,undefined,{replaceExisting:args[1]==='--replace'});
-      else if(command==='repowise-status'&&args.length===2)value=await handlers.repowise_status({id:args[0]!,hostId:args[1]!});
-      else if(command==='repowise-sync'&&args.length===2)value=await handlers.repowise_sync({id:args[0]!,hostId:args[1]!,revision:revision()});
-      else if(command==='repowise-query'&&args.length>=3)value=await host.call('repowise_query',{workspace:await repowiseInput(args[0]!,args[1]!),query:repowiseQuery.parse({operation:'call',repo:'all',tool:args[2],arguments:args.length>3?{query:args.slice(3).join(' ')}:{}})},{hostId:args[1]!,timeoutMs:180000});
-      else if(command==='create'&&args.length>=2){const space:Space={id:randomUUID(),name:args[0]!,projectIds:[...new Set(args.slice(1))],primaryProjectId:args[1]!,folders:[],instructions:'',contextGroup:''};value=await handlers.save({space,revision:revision()});}
-      else if(command==='context'&&args.length===3)value=await handlers.context({id:args[0]!,projectId:args[1]!,hostId:args[2]!});
-      else return {exitCode:command&&command!=='help'&&command!=='--help'?1:0,stdout:'bb project-spaces list | create <name> <primary-project-id> [project-id...] | context <space-id> <project-id> <host-id> | thread-binding <thread-id> | inherit <thread-id> [--json]'};
-      return {exitCode:0,stdout:JSON.stringify(value,null,2)};
-    }catch(e){return {exitCode:1,stderr:e instanceof Error?e.message:String(e)};}}
-  });
+  const jsonOption={json:{type:'boolean' as const,description:'Emit JSON output'}};
+  const runCliCommand=async<T>(action:()=>Promise<T>|T)=>{
+    try{return {exitCode:0,stdout:JSON.stringify(await action(),null,2)};}
+    catch(cause){if(cause instanceof PluginCliError)throw cause;throw new PluginCliError(cause instanceof Error?cause.message:String(cause),{code:'command_failed'});}
+  };
+  bb.cli.register(defineCli({
+    name:'project-spaces',
+    summary:'List spaces and inspect shared project context',
+    commands:{
+      list:cliCommand({
+        summary:'List spaces and projects',
+        options:{...jsonOption},
+        run:()=>runCliCommand(()=>handlers.catalog()),
+      }),
+      create:cliCommand({
+        summary:'Group existing projects',
+        options:{...jsonOption},
+        positionals:[
+          {name:'name',description:'Space display name',required:true},
+          {name:'primary-project-id',description:'Primary project ID',required:true},
+          {name:'project-id',description:'Additional project IDs to include',variadic:true},
+        ],
+        run:({positionals})=>runCliCommand(()=>{
+          const space:Space={id:randomUUID(),name:positionals.name,projectIds:[...new Set([positionals['primary-project-id'],...positionals['project-id']])],primaryProjectId:positionals['primary-project-id'],folders:[],instructions:'',contextGroup:''};
+          return handlers.save({space,revision:revision()});
+        }),
+      }),
+      context:cliCommand({
+        summary:'Resolve paths on one device',
+        options:{...jsonOption},
+        positionals:[
+          {name:'space-id',description:'Space ID (UUID)',required:true},
+          {name:'project-id',description:'Project ID',required:true},
+          {name:'host-id',description:'Host ID',required:true},
+        ],
+        run:({positionals})=>runCliCommand(()=>handlers.context({id:positionals['space-id'],projectId:positionals['project-id'],hostId:positionals['host-id']})),
+      }),
+      'thread-binding':cliCommand({
+        summary:'Inspect a thread placement',
+        options:{...jsonOption},
+        positionals:[{name:'thread-id',description:'Thread ID',required:true}],
+        run:({positionals})=>runCliCommand(async()=>{
+          const threadId=positionals['thread-id'];
+          const metadata=await bb.sdk.threads.getPluginMetadata({threadId});
+          return {threadId,binding:readThreadBinding(metadata),storedScope:metadata.threadScope??null,bindingOrigin:metadata.bindingOrigin??null,inheritedFrom:metadata.inheritedFrom??null,metadataKeys:Object.keys(metadata)};
+        }),
+      }),
+      inherit:cliCommand({
+        summary:'Restore placement from the original thread',
+        options:{replace:{type:'boolean',description:'Overwrite an existing placement binding'},...jsonOption},
+        positionals:[{name:'thread-id',description:'Thread ID',required:true}],
+        run:({positionals,options})=>runCliCommand(()=>inheritThread(positionals['thread-id'],undefined,{replaceExisting:options.replace})),
+      }),
+      'repowise-status':cliCommand({
+        summary:'Inspect this space on one host',
+        options:{...jsonOption},
+        positionals:[
+          {name:'space-id',description:'Space ID (UUID)',required:true},
+          {name:'host-id',description:'Host ID',required:true},
+        ],
+        run:({positionals})=>runCliCommand(()=>handlers.repowise_status({id:positionals['space-id'],hostId:positionals['host-id']})),
+      }),
+      'repowise-sync':cliCommand({
+        summary:'Prepare/update space indexes without model calls or editor changes',
+        options:{...jsonOption},
+        positionals:[
+          {name:'space-id',description:'Space ID (UUID)',required:true},
+          {name:'host-id',description:'Host ID',required:true},
+        ],
+        run:({positionals})=>runCliCommand(()=>handlers.repowise_sync({id:positionals['space-id'],hostId:positionals['host-id'],revision:revision()})),
+      }),
+      'repowise-query':cliCommand({
+        summary:'Read context across a prepared space without launching an agent',
+        options:{repo:{type:'string',default:'all',description:'Repository alias or "all"'},...jsonOption},
+        positionals:[
+          {name:'space-id',description:'Space ID (UUID)',required:true},
+          {name:'host-id',description:'Host ID',required:true},
+          {name:'tool',description:'Repowise read tool name',required:true},
+          {name:'query',description:'Optional query text passed as arguments.query',variadic:true},
+        ],
+        run:({positionals,options})=>runCliCommand(async()=>host.call('repowise_query',{
+          workspace:await repowiseInput(positionals['space-id'],positionals['host-id']),
+          query:repowiseQuery.parse({operation:'call',repo:options.repo,tool:positionals.tool,arguments:positionals.query.length?{query:positionals.query.join(' ')}:{}}),
+        },{hostId:positionals['host-id'],timeoutMs:180000})),
+      }),
+    },
+  }));
 }

@@ -27,8 +27,8 @@ export async function workspaceExecutable(dataDir:string):Promise<string> {
 }
 export async function downloadSoftwareFile(url:string,options:Options,limit=maxBytes):Promise<Buffer> {
   const response=await (options.fetch??fetch)(url,{headers:{'User-Agent':'BB-Project-Spaces','Accept':url.startsWith('https://api.github.com/')?'application/vnd.github+json':'application/octet-stream'},signal:AbortSignal.any([AbortSignal.timeout(90000),...(options.signal?[options.signal]:[])])});
-  if(!response.ok)throw new Error(`GitHub: HTTP ${response.status}`);
-  if(Number(response.headers.get('content-length'))>limit)throw new Error('Релиз превышает допустимый размер.');
+  if(!response.ok){await response.body?.cancel();throw new Error(`GitHub: HTTP ${response.status}`);}
+  if(Number(response.headers.get('content-length'))>limit){await response.body?.cancel();throw new Error('Релиз превышает допустимый размер.');}
   const chunks:Uint8Array[]=[];let size=0;
   const reader=response.body?.getReader();if(!reader)throw new Error('GitHub вернул пустой ответ.');
   try {while(true){const {value,done}=await reader.read();if(done)break;size+=value.length;if(size>limit)throw new Error('Релиз превышает допустимый размер.');chunks.push(value);}}finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
@@ -46,7 +46,7 @@ export async function inspectWorkspaceSoftware(dataDir:string,checkLatest:boolea
   const binary=options.binary??await workspaceExecutable(dataDir);let installedVersion:string|null=null,localError:string|null=null;
   try {installedVersion=parseWorkspaceVersion(await workspaceCommand(['--version'],{cwd:dataDir,binary,signal:options.signal}));if(!installedVersion)localError='CLI вернул неизвестный формат версии.';}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')localError=String(error);}
   let release=options.fetch?null:cached,error=localError;
-  if(checkLatest)try{release=await latestWorkspaceRelease(options);}catch(cause){error=`Проверка обновлений не выполнена: ${cause instanceof Error?cause.message:String(cause)}`;}
+  if(checkLatest)try{release=await latestWorkspaceRelease(options);}catch(cause){const checkError=`Проверка обновлений не выполнена: ${cause instanceof Error?cause.message:String(cause)}`;error=[localError,checkError].filter(Boolean).join(' ');}
   const latestVersion=release?.release.tag_name.slice(1)??null,assetName=releaseAssetName();
   return {installedVersion,binary:installedVersion?binary:null,managed:!!installedVersion&&path.isAbsolute(binary)&&binary.startsWith(softwareDir(dataDir)+path.sep),latestVersion,releaseUrl:latestVersion?`https://github.com/lee-to/ai-workspace/releases/tag/v${latestVersion}`:null,checkedAt:release?.checkedAt??null,updateAvailable:!!(latestVersion&&installedVersion&&newerVersion(latestVersion,installedVersion)),supported:!!assetName,error};
 }
@@ -61,7 +61,8 @@ export function extractWorkspaceBinary(archive:Buffer,assetName:string,binaryPat
   const tar=gunzipSync(archive,{maxOutputLength:maxBytes});let found:Buffer|null=null;
   for(let offset=0;offset+512<=tar.length;){
     const header=tar.subarray(offset,offset+512);if(header.every(b=>b===0))break;
-    const entry=header.subarray(0,100).toString().split('\0')[0],size=parseInt(header.subarray(124,136).toString().replace(/\0/g,'').trim(),8);
+    const rawSize=header.subarray(124,136).toString().replace(/\0/g,'').trim();
+    const entry=header.subarray(0,100).toString().split('\0')[0],size=/^[0-7]+$/.test(rawSize)?parseInt(rawSize,8):NaN;
     if(!Number.isSafeInteger(size)||size<0||offset+512+size>tar.length)throw new Error('Неверный TAR архив.');
     if(entry===name||entry==='./'+name){if(found||(header[156]!==0&&header[156]!==48)||header.subarray(345,500).some(b=>b!==0))throw new Error('Неверный тип бинарника в TAR.');found=Buffer.from(tar.subarray(offset+512,offset+512+size));}
     offset+=512+Math.ceil(size/512)*512;

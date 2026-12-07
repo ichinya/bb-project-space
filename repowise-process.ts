@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { runProcessCommand } from './process-runner.ts';
 
 export type ProcessOptions={cwd:string;binary?:string;signal?:AbortSignal;timeoutMs?:number;env?:NodeJS.ProcessEnv;safePaths?:string[]};
 type CommandOptions=ProcessOptions&{requireSuccess?:boolean;onOutput?:(text:string)=>void};
@@ -11,17 +12,17 @@ export function repowiseEnvironment(options:ProcessOptions):NodeJS.ProcessEnv{
   return value;
 }
 export function repowiseCommand(args:string[],options:CommandOptions):Promise<string>{
-  return new Promise((resolve,reject)=>{
-    const child=spawn(options.binary??'repowise',args,{cwd:options.cwd,env:repowiseEnvironment(options),shell:false,windowsHide:true,signal:options.signal});
-    let output='',errors='',done=false;
-    const finish=(error?:Error)=>{if(done)return;done=true;clearTimeout(timer);child.stdin.destroy();child.stdout.destroy();child.stderr.destroy();error?reject(error):resolve(output);};
-    const timeout=options.timeoutMs??180000;
-    const timer=setTimeout(()=>{child.kill();finish(new Error(`Repowise: превышен лимит ${Math.round(timeout/1000)} с.`));},timeout);
-    child.stdout.setEncoding('utf8');child.stderr.setEncoding('utf8');
-    child.stdout.on('data',chunk=>{output=(output+chunk).slice(-1024*1024);options.onOutput?.(chunk);});
-    child.stderr.on('data',chunk=>{errors=(errors+chunk).slice(-8000);options.onOutput?.(chunk);});
-    const exited=(code:number|null)=>finish(code===0||(!options.requireSuccess&&code===2)?undefined:new Error(errors.trim()||output.slice(-2000)||`Repowise завершился (${code})`));
-    child.on('error',finish);child.on('exit',exited);child.on('close',exited);
+  const timeout=options.timeoutMs??180000;
+  return runProcessCommand(options.binary??'repowise',args,{
+    cwd:options.cwd,
+    env:repowiseEnvironment(options),
+    signal:options.signal,
+    timeoutMs:timeout,
+    stdoutLimit:1024*1024,
+    stderrLimit:8000,
+    onOutput:options.onOutput,
+    timeoutMessage:`Repowise: превышен лимит ${Math.round(timeout/1000)} с.`,
+    formatExitError:(code,stdout,stderr)=>stderr.trim()||stdout.slice(-2000)||`Repowise завершился (${code})`,
   });
 }
 

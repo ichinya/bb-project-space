@@ -1,11 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { createHash,randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { fetchPypi } from './repowise-download.ts';
 import { newerVersion } from './workspace-software.ts';
 import { managedUvExecutable,ensureManagedUv,uvAssetName } from './managed-uv.ts';
+import { runProcessCommand } from './process-runner.ts';
 
 const versionPattern=/^\d+\.\d+\.\d+$/;
 const slotPattern=/^\d+\.\d+\.\d+-[a-f0-9-]{36}$/;
@@ -31,14 +31,15 @@ async function environmentRoot(dataDir:string):Promise<string>{
   return alias;
 }
 
-export const softwareCommand:Runner=(binary,args,options)=>new Promise((resolve,reject)=>{
-  const child=spawn(binary,args,{cwd:options.cwd,env:options.env??process.env,signal:options.signal,shell:false,windowsHide:true});
-  let output='',errors='',done=false;
-  const finish=(error?:Error)=>{if(done)return;done=true;clearTimeout(timer);child.stdin.destroy();child.stdout.destroy();child.stderr.destroy();error?reject(error):resolve(output);};
-  const timer=setTimeout(()=>{child.kill();finish(new Error('Установка Repowise: превышено время ожидания.'));},options.timeoutMs??600000);
-  child.stdout.on('data',chunk=>{output=(output+chunk).slice(-12000);});child.stderr.on('data',chunk=>{errors=(errors+chunk).slice(-12000);});
-  const exited=(code:number|null)=>finish(code===0?undefined:new Error(errors.trim()||output.trim()||`${path.basename(binary)} завершился с кодом ${code}.`));
-  child.on('error',finish);child.on('exit',exited);child.on('close',exited);
+export const softwareCommand:Runner=(binary,args,options)=>runProcessCommand(binary,args,{
+  cwd:options.cwd,
+  env:options.env??process.env,
+  signal:options.signal,
+  timeoutMs:options.timeoutMs??600000,
+  stdoutLimit:12000,
+  stderrLimit:12000,
+  timeoutMessage:'Установка Repowise: превышено время ожидания.',
+  formatExitError:(code,stdout,stderr)=>stderr.trim()||stdout.trim()||`${path.basename(binary)} завершился с кодом ${code}.`,
 });
 
 export function parseRepowiseVersion(text:string):string|null{return /^(?:repowise(?:,?\s+version)?\s+)?v?(\d+\.\d+\.\d+)\s*$/i.exec(text.trim())?.[1]??null;}
@@ -85,7 +86,8 @@ export async function inspectRepowiseSoftware(dataDir:string,checkLatest:boolean
     const reason=cause instanceof Error?(cause.cause??cause):undefined;
     const code=reason instanceof Error?(reason as NodeJS.ErrnoException).code:undefined;
     const detail=code==='ECONNRESET'?'соединение сброшено (ECONNRESET)':code??(cause instanceof Error?cause.message:String(cause));
-    error=`Проверка обновлений: запрос с устройства к pypi.org завершился ошибкой — ${detail}.`;
+    const checkError=`Проверка обновлений: запрос с устройства к pypi.org завершился ошибкой — ${detail}.`;
+    error=[error,checkError].filter(Boolean).join(' ');
   }
   const latestVersion=release?.release.info.version??null,runtime=await runtimeAt(dataDir,options);
   return {installedVersion,binary:installedVersion?binary:null,managed:!!installedVersion&&path.isAbsolute(binary),latestVersion,releaseUrl:latestVersion?`https://pypi.org/project/repowise/${latestVersion}/`:null,checkedAt:release?.checkedAt??null,updateAvailable:!!(installedVersion&&latestVersion&&newerVersion(latestVersion,installedVersion)),supported:!!runtime||!!uvAssetName(),installer:runtime?.kind??(uvAssetName()?'uv':null),error};
@@ -110,7 +112,8 @@ export async function installRepowiseSoftware(dataDir:string,options:Options={})
     if(current.installedVersion&&newerVersion(current.installedVersion,version))throw new Error('Установлена более новая версия Repowise. Понижение версии не выполняется.');
     installRoot=await environmentRoot(dataDir);
     if(current.installedVersion===version&&current.managed&&current.binary?.startsWith(installRoot+path.sep)){
-      try{await (options.run??softwareCommand)(current.binary,['init','--help'],{cwd:dataDir,signal:options.signal,timeoutMs:60000});return current;}catch{if(options.signal?.aborted)throw options.signal.reason;}
+      const runCheck=options.run??softwareCommand;
+      try{await runCheck(current.binary,['init','--help'],{cwd:dataDir,signal:options.signal,timeoutMs:60000});await runCheck(current.binary,['mcp','--help'],{cwd:dataDir,signal:options.signal,timeoutMs:60000});return current;}catch{if(options.signal?.aborted)throw options.signal.reason;}
     }
     let runtime=await runtimeAt(dataDir,options);
     if(runtime?.kind!=='uv'&&uvAssetName())runtime={kind:'uv',binary:await ensureManagedUv(dataDir,{...options,verify:binary=>(options.run??softwareCommand)(binary,['--version'],{cwd:dataDir,signal:options.signal,timeoutMs:10000})}),prefix:[]};

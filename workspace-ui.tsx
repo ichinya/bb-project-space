@@ -8,6 +8,7 @@ import { SettingsSection,SettingsError } from './settings-section.tsx';
 export function WorkspaceSettings({id,group,hosts,folderCounts,revision,dirty}:{id:string;group:string;hosts:{id:string;name:string}[];folderCounts?:Readonly<Record<string,number>>;revision:number;dirty:boolean}) {
   const rpc=useRpc<typeof rpcContract>();
   const [hostId,setHostId]=useState(hosts[0]?.id??''),[status,setStatus]=useState<z.infer<typeof workspaceStatus>|null>(null);
+  useEffect(()=>{if(hosts.length&&!hosts.some(h=>h.id===hostId))setHostId(hosts[0]!.id);},[hosts,hostId]);
   const [busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[error,setError]=useState(''),[results,setResults]=useState<z.infer<typeof workspaceSyncResult>['results']>([]);
   const [software,setSoftware]=useState<z.infer<typeof workspaceSoftware>|null>(null),[softwareLoading,setSoftwareLoading]=useState(false),[softwareError,setSoftwareError]=useState(''),[installing,setInstalling]=useState(false);
   const [installError,setInstallError]=useState('');
@@ -23,8 +24,13 @@ export function WorkspaceSettings({id,group,hosts,folderCounts,revision,dirty}:{
   useEffect(()=>{setSoftware(null);setInstallError('');refreshSoftware();return()=>{softwareGeneration.current++;};},[refreshSoftware]);
   const refresh=useCallback(()=>{if(!hostId||noFolders){setLoading(false);setError('');return;}const current=++generation.current;setLoading(true);setError('');rpc.call('workspace_status',{id,hostId}).then(value=>{if(current===generation.current)setStatus(value);},cause=>{if(current===generation.current){setStatus(null);setError(String(cause));}}).finally(()=>{if(current===generation.current)setLoading(false);});},[rpc,id,hostId,revision,noFolders]);
   useEffect(()=>{setResults([]);setStatus(null);refresh();return()=>{generation.current++;};},[refresh]);
-  useRealtime('workspace-changed',useCallback(()=>{if(!busy)refresh();},[busy,refresh]));
-  const synchronize=async()=>{const current=++generation.current;setBusy(true);setError('');setResults([]);try{const result=await rpc.call('workspace_sync',{id,hostId,revision});if(current===generation.current){setStatus(result.status);setResults(result.results);}}catch(cause){if(current===generation.current)setError(String(cause));}finally{setBusy(false);refresh();}};
+  useRealtime('workspace-changed',useCallback((payload:unknown)=>{
+    const event=payload&&typeof payload==='object'?payload as {id?:string;hostId?:string}:{};
+    if(event.hostId&&event.hostId!==hostId)return;
+    if((!event.id||event.id===id)&&!busy)refresh();
+    if(!event.id&&!installing)refreshSoftware();
+  },[id,hostId,busy,installing,refresh,refreshSoftware]));
+  const synchronize=async()=>{const current=++generation.current;setBusy(true);setError('');setResults([]);try{const result=await rpc.call('workspace_sync',{id,hostId,revision});if(current===generation.current){setStatus(result.status);setResults(result.results);}}catch(cause){if(current===generation.current)setError(String(cause));}finally{setBusy(false);}};
   const install=async()=>{setBusy(true);setInstalling(true);setInstallError('');try{setSoftware(await rpc.call('workspace_install',{hostId}));}catch(cause){setInstallError(String(cause));}finally{setBusy(false);setInstalling(false);refreshSoftware();refresh();}};
   const ready=status?.folders.filter(folder=>folder.initialized&&folder.groups.includes(status.group)&&folder.configGroups.includes(status.group)&&!folder.error).length??0;
   const finished=results.filter(result=>!result.deferred);

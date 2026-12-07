@@ -17,7 +17,7 @@ async function bootstrapFixture(badHash=false){
   let archive:Buffer;
   if(assetName.endsWith('.zip'))archive=Buffer.from(zipSync({[entry]:bytes}));
   else{const header=Buffer.alloc(512);header.write(entry);header.write(bytes.length.toString(8).padStart(11,'0')+'\0',124);header[156]=48;archive=gzipSync(Buffer.concat([header,bytes,Buffer.alloc(512-bytes.length),Buffer.alloc(1024)]));}
-  const fakeFetch=(async(input:string|URL|Request)=>new Response(String(input).endsWith('/latest')?JSON.stringify({tag_name:'9.0.0',assets:[{name:assetName,size:archive.length,browser_download_url:`https://github.com/astral-sh/uv/releases/download/9.0.0/${assetName}`,digest:'sha256:'+(badHash?'0'.repeat(64):createHash('sha256').update(archive).digest('hex'))}]}):archive)) as typeof fetch;
+  const fakeFetch=(async(input:string|URL|Request)=>new Response(String(input).endsWith('/latest')?JSON.stringify({tag_name:'9.0.0',assets:[{name:assetName,size:archive.length,browser_download_url:`https://github.com/astral-sh/uv/releases/download/9.0.0/${assetName}`,digest:'sha256:'+(badHash?'0'.repeat(64):createHash('sha256').update(archive).digest('hex'))}]}):new Uint8Array(archive))) as typeof fetch;
   return {data,options:{fetch:fakeFetch,verify:async()=> 'uv 9.0.0'},cleanup:async()=>{assert.ok(path.resolve(data).startsWith(path.resolve(os.tmpdir())+path.sep));await fs.rm(data,{recursive:true,force:true});}};
 }
 test('bootstrap verifies the uv archive and version and reuses a managed executable',async()=>{

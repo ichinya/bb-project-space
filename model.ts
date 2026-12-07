@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import path from 'node:path';
+import { folderFlavor, folderIdentity } from './folder-project.ts';
 export const spaceSchema = z.object({
   id:z.string().uuid(), name:z.string().trim().min(1).max(100),
   projectIds:z.array(z.string().min(1)).min(1).max(40), primaryProjectId:z.string().min(1),
@@ -17,9 +17,9 @@ export function validateSpace(space:Space, projects:Project[]) {
   for(const id of space.projectIds) if(!projects.some(p=>p.id===id)) throw new Error(`Проект недоступен: ${id}`);
   const keys=new Set<string>();
   for(const folder of space.folders){
-    const flavor=path.win32.isAbsolute(folder.path)?path.win32:path.posix;
+    const flavor=folderFlavor(folder.path);
     if(!flavor.isAbsolute(folder.path) || /[\r\n\0]/.test(folder.path)) throw new Error('Укажите абсолютный путь дополнительной папки.');
-    const key=folder.hostId+'|'+(flavor===path.win32?flavor.normalize(folder.path).toLowerCase():flavor.normalize(folder.path));
+    const key=folder.hostId+'|'+folderIdentity(folder.path);
     if(keys.has(key)) throw new Error('Дополнительная папка указана несколько раз.');
     keys.add(key);
   }

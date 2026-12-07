@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { stripVerbatimPrefix } from './folder-project.ts';
 
 export type Registered={path:string;name:string;groups:{name:string}[]};
 
@@ -7,7 +8,7 @@ export type Registered={path:string;name:string;groups:{name:string}[]};
 export function registeredProject(projects:Registered[],canonical:string,platform:NodeJS.Platform=process.platform):Registered|undefined{
   const windows=platform==='win32';
   const spelling=(value:string)=>windows?value.replace(/\//g,'\\').replace(/\\+$/,''):value.replace(/\/+$/,'');
-  const identity=(value:string)=>windows?path.win32.resolve(value.replace(/^\\\\\?\\/,'')).toLowerCase():path.posix.resolve(value);
+  const identity=(value:string)=>windows?path.win32.resolve(stripVerbatimPrefix(value)).toLowerCase():path.posix.resolve(value);
   const candidates=projects.filter(project=>identity(project.path)===identity(canonical));
   const preferred=windows?path.win32.toNamespacedPath(canonical):canonical;
   for(const expected of [preferred,canonical]){

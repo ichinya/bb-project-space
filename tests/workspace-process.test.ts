@@ -11,7 +11,7 @@ test('MCP resolves after bridge exit even when a background owner inherits its p
   const code=`const {spawn}=require('child_process');const fs=require('fs');const readline=require('readline');const holder=spawn(process.execPath,['-e','process.send("ready");process.disconnect();setTimeout(()=>{},10000)'],{stdio:['ignore',1,'ignore','ipc'],windowsHide:true,detached:true});holder.unref();holder.once('message',()=>{fs.writeFileSync(${JSON.stringify(pidFile)},String(holder.pid));readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);if(m.id)process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result:m.id===1?{}:{content:[{type:'text',text:'{"ok":true}'}]}})+'\\n');});});`;
   let ownerPid:number|undefined;
   try {
-    const start=Date.now();const result=await workspaceMcp('tools/call',{name:'workspace_context',arguments:{}},{cwd:root,spawn:((_binary,_args,options)=>spawn(process.execPath,['-e',code],options)) as typeof spawn});
+    const start=Date.now();const result=await workspaceMcp('tools/call',{name:'workspace_context',arguments:{}},{cwd:root,spawn:(((_binary:string,_args:readonly string[],options?:Parameters<typeof spawn>[2])=>spawn(process.execPath,['-e',code],options??{})) as unknown as typeof spawn)});
     ownerPid=Number(await fs.readFile(pidFile,'utf8'));
     assert.deepEqual(mcpJson(result),{ok:true});assert.ok(Date.now()-start<4000,'Must not wait for inherited owner pipes to close');
     assert.doesNotThrow(()=>process.kill(ownerPid!,0),'The unrelated owner must remain alive');

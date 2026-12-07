@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState } from 'react';
-import { useRpc,useRealtime,useSdk,type PluginAppBuilder,type PluginThreadActionDataInput } from '@get-bb/plugin-sdk/app';
+import { experimental_showErrorToast as showErrorToast,useRpc,useRealtime,useSdk,type PluginAppBuilder,type PluginThreadActionDataInput } from '@get-bb/plugin-sdk/app';
 import type { rpcContract } from './server.ts';
 import type { Space } from './model.ts';
 import type { ThreadBinding } from './threads.ts';
@@ -14,7 +14,7 @@ function useTransferData({threadIds}:PluginThreadActionDataInput){
   const key=threadIds.join('|');
   const refresh=useCallback(()=>setEpoch(value=>value+1),[]);
   useEffect(()=>{
-    let cancelled=false;setReady(false);
+    let cancelled=false;
     void (async()=>{
       try{
         const catalog=await rpc.call('catalog');const next:Record<string,ThreadBinding>={};
@@ -52,8 +52,8 @@ export function registerThreadTransferActions(app:PluginAppBuilder){
           try{
             const result=await data.rpc.call('thread_transfer',{threadIds:[thread.id],spaceId:value==='outside'?null:value,mode});
             const failures=result.results.filter(r=>r.error);
-            if(failures.length)window.alert(`Выполнено: ${result.results.length-failures.length}. Ошибки:\n${failures.map(r=>`${r.sourceThreadId}: ${r.error}`).join('\n')}`);
-          }catch(cause){window.alert(cause instanceof Error?cause.message:String(cause));}
+            if(failures.length)showErrorToast({error:new Error(`Выполнено: ${result.results.length-failures.length}. Ошибки:\n${failures.map(r=>`${r.sourceThreadId}: ${r.error}`).join('\n')}`),fallbackMessage:'Не удалось перенести все треды'});
+          }catch(cause){showErrorToast({error:cause,fallbackMessage:mode==='move'?'Не удалось переместить тред':'Не удалось скопировать тред'});}
           finally{data.setBusy(false);}
         },
       };
@@ -67,9 +67,10 @@ export function ProjectTransferDialog({projectId,threadIds,spaces,currentSpaceId
   const rpc=useRpc<typeof rpcContract>();
   const formId=useId();
   const candidates=spaces.filter(s=>s.projectIds.includes(projectId));
-  const [mode,setMode]=useState<'move'|'copy'>('move'),[target,setTarget]=useState(()=>candidates.find(s=>s.id!==currentSpaceId)?.id??'outside');
+  const [mode,setMode]=useState<'move'|'copy'>('move'),[target,setTarget]=useState(()=>candidates.find(s=>s.id!==currentSpaceId)?.id??'outside'),[scope,setScope]=useState<'project'|'space'>('project');
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[completed,setCompleted]=useState<string[]>([]);
   const pending=threadIds.filter(id=>!completed.includes(id));
+  const targetScope=target==='outside'?'project':scope;
   if(!threadIds.length)return null;
   return <Dialog open onOpenChange={value=>{if(!busy&&!value)onClose();}}>
     <DialogContent className="pst-transfer-dialog">
@@ -79,15 +80,16 @@ export function ProjectTransferDialog({projectId,threadIds,spaces,currentSpaceId
         try{
           // A retry only touches failed/unprocessed sources, especially for copies.
           for(let offset=0;offset<pending.length;offset+=200){
-            const result=await rpc.call('thread_transfer',{threadIds:pending.slice(offset,offset+200),spaceId:target==='outside'?null:target,mode});
+            const result=await rpc.call('thread_transfer',{threadIds:pending.slice(offset,offset+200),spaceId:target==='outside'?null:target,mode,scope:targetScope});
             done=[...done,...result.results.filter(r=>r.threadId).map(r=>r.sourceThreadId)];setCompleted(done);
             const failures=result.results.filter(r=>r.error);if(failures.length)throw new Error(failures.map(r=>`${r.sourceThreadId}: ${r.error}`).join('\n'));
           }
           onClose();
         }catch(cause){setError(cause instanceof Error?cause.message:String(cause));}finally{setBusy(false);}
       }}>
-        <div className="pst-transfer-field"><label htmlFor={formId+'-mode'}>Действие</label><select id={formId+'-mode'} disabled={busy||completed.length>0} value={mode} onChange={e=>setMode(e.target.value as 'move'|'copy')}><option value="move">Переместить</option><option value="copy">Копировать с историей</option></select></div>
+        <div className="pst-transfer-field"><label htmlFor={formId+'-mode'}>Действие</label><select id={formId+'-mode'} disabled={busy||completed.length>0} value={mode} onChange={e=>{const next=e.target.value as 'move'|'copy';setMode(next);if(next==='move'&&target===(currentSpaceId??'outside'))setTarget(candidates.find(s=>s.id!==currentSpaceId)?.id??(currentSpaceId?'outside':''));}}><option value="move">Переместить</option><option value="copy">Копировать с историей</option></select></div>
         <div className="pst-transfer-field"><label htmlFor={formId+'-space'}>Пространство</label><select id={formId+'-space'} disabled={busy||completed.length>0} value={target} onChange={e=>setTarget(e.target.value)}>{candidates.map(s=><option key={s.id} value={s.id} disabled={mode==='move'&&s.id===currentSpaceId}>{s.name}</option>)}<option value="outside" disabled={mode==='move'&&!currentSpaceId}>Вне пространств</option></select></div>
+        {target!=='outside'&&<div className="pst-transfer-field"><label htmlFor={formId+'-scope'}>Назначение в пространстве</label><select id={formId+'-scope'} disabled={busy||completed.length>0} value={scope} onChange={e=>setScope(e.target.value as 'project'|'space')}><option value="project">В проекте</option><option value="space">В общих тредах</option></select></div>}
         <p>{mode==='move'?'Дочерние треды переносятся вместе с родителем. Контекст пространства применяется при новом запуске сессии.':'Создаются отдельные треды с историей без запуска агента и копирования дочерних тредов. Рабочая папка остаётся общей.'}</p>
         {error&&<p role="alert">{error}</p>}{completed.length>0&&<p role="status">Выполнено: {completed.length}</p>}
         <div className="pst-transfer-buttons"><button type="button" disabled={busy} onClick={onClose}>Отмена</button><button type="submit" disabled={busy||!pending.length||!target||(mode==='move'&&target===(currentSpaceId??'outside'))}>{busy?'Выполняется…':mode==='move'?'Переместить':'Копировать'}</button></div>

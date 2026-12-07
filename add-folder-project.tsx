@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRpc } from '@get-bb/plugin-sdk/app';
 import type { rpcContract } from './server.ts';
 import type { Project } from './model.ts';
@@ -7,6 +7,7 @@ import { FolderBrowser } from './folder-browser.tsx';
 export function AddFolderProject({hosts,onCreated,onBusy}:{hosts:{id:string;name:string}[];onCreated:(project:Project)=>void;onBusy:(busy:boolean)=>void}) {
   const rpc=useRpc<typeof rpcContract>();
   const [open,setOpen]=useState(false),[browse,setBrowse]=useState(false),[hostId,setHostId]=useState(hosts[0]?.id??''),[folder,setFolder]=useState(''),[name,setName]=useState('');
+  useEffect(()=>{if(hosts.length&&!hosts.some(h=>h.id===hostId))setHostId(hosts[0]!.id);},[hosts,hostId]);
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
   const create=async()=>{setBusy(true);onBusy(true);setError('');setMessage('');try{const result=await rpc.call('project_from_folder',{hostId,path:folder.trim(),name:name.trim()});onCreated(result.project);setMessage(result.reused?`Выбран существующий проект «${result.project.name}».`:`Проект «${result.project.name}» создан и выбран.`);setFolder('');setName('');setBrowse(false);}catch(cause){setError(cause instanceof Error?cause.message:String(cause));}finally{setBusy(false);onBusy(false);}};
   return <div className="ps-add-project">

@@ -29,7 +29,9 @@ export async function synchronizeAgents(raw:Request,dataDir:string):Promise<z.in
   await fs.mkdir(dataDir,{recursive:true});
   const persist=async()=>{const temp=stateFile+'.'+randomUUID();try{await fs.writeFile(temp,JSON.stringify({paths:[...retained.values()]},null,2),{flag:'wx'});await fs.rename(temp,stateFile);}finally{await fs.rm(temp,{force:true});}};
   for(const target of targets){try{
-    if(key(await fs.realpath(target.path))!==key(target.path)||(await fs.lstat(target.path)).isSymbolicLink())throw new Error('Папка проекта заменена ссылкой. Файлы сохранены без изменений.');
+    let canonical:string;
+    try{canonical=await fs.realpath(target.path);}catch(cause){const code=(cause as NodeJS.ErrnoException).code;if(!target.spaces.length&&(code==='ENOENT'||code==='ENOTDIR')){retained.delete(key(target.path));results.push({path:target.path,status:'removed',message:'Папка отсутствует; запись удалена из журнала.'});continue;}throw cause;}
+    if(key(canonical)!==key(target.path)||(await fs.lstat(target.path)).isSymbolicLink())throw new Error('Папка проекта заменена ссылкой. Файлы сохранены без изменений.');
     const file=path.join(target.path,'AGENTS.md'),before=await readAgents(file),after=replaceAgentsBlock(before??'',target.spaces.length?managedAgentsBlock(target.spaces):null);
     if(target.spaces.length&&Buffer.byteLength(after,'utf8')>32768)throw new Error(`AGENTS.md получился ${Buffer.byteLength(after,'utf8')} байт: превышен защитный порог плагина 32 КиБ. Блок не записан. Вынесите справочные разделы в отдельные файлы и оставьте ссылки; остальные инструкции сохранены.`);
     if(before===after||before===null&&!after){results.push({path:target.path,status:'unchanged',message:'Без изменений.'});}

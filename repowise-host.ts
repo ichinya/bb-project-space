@@ -22,7 +22,7 @@ export function repowiseLayout(raw:Request,dataDir:string){
   const directory=path.join(dataDir,'repowise',request.spaceId,hash(JSON.stringify(roots.map(r=>[folderIdentity(r.path),r.alias]))).slice(0,16));
   return {directory,roots,manifest:{version:1,name:request.name,default_repo:roots[0]!.alias,repos:roots.map(r=>({path:r.path.replace(/\\/g,'/'),alias:r.alias}))}};
 }
-async function exists(file:string){try{return (await fs.stat(file)).isDirectory()||Boolean((await fs.stat(file)).isFile());}catch{return false;}}
+async function exists(file:string){try{const stat=await fs.stat(file);return stat.isDirectory()||stat.isFile();}catch{return false;}}
 async function atomic(file:string,value:unknown){await fs.mkdir(path.dirname(file),{recursive:true});const temp=file+'.'+randomUUID();try{await fs.writeFile(temp,JSON.stringify(value,null,2)+'\n',{flag:'wx'});await fs.rename(temp,file);}finally{await fs.rm(temp,{force:true});}}
 type Stage=z.infer<typeof repowiseStage>;
 type State={updatedAt?:number;roots?:Record<string,string>;fingerprints?:Record<string,string|null>;error?:string;stage?:Stage;failedAt?:number};
@@ -48,7 +48,8 @@ export async function inspectRepowise(request:Request,dataDir:string,options:Pro
   try{
     const key=options.binary??'repowise';let cached=versions.get(key);
     if(!cached||cached.until<Date.now()){
-      cached={until:Date.now()+30000,value:repowiseCommand(['--version'],{...options,timeoutMs:10000}).then(text=>text.trim())};versions.set(key,cached);
+      const probe=repowiseCommand(['--version'],{...options,timeoutMs:10000}).then(text=>text.trim()).catch(cause=>{if(versions.get(key)?.value===probe)versions.delete(key);throw cause;});
+      cached={until:Date.now()+30000,value:probe};versions.set(key,cached);
     }
     version=await cached.value;
   }catch(cause){if((cause as NodeJS.ErrnoException).code!=='ENOENT')versionError=message(cause);}
@@ -142,7 +143,7 @@ export function startRepowiseJob(request:Request,dataDir:string,options:ProcessO
           for(const raw of lines){
             // Strip terminal formatting before looking for the native phase/repo rows.
             const line=raw.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').trim();
-            const issue=/^[✗↻]\s+([a-z0-9-]+):/.exec(line);
+            const issue=/^✗\s+([a-z0-9-]+):/.exec(line);
             if(issue&&known.has(issue[1]!))failed.add(issue[1]!);
             if(/^(?:Updating |Running cross-repo analysis|Workspace settings changed|[✓✗↻]\s)/.test(line))stage.progress=line.slice(0,240);
           }
@@ -188,26 +189,30 @@ export function repowiseCalls(query:z.infer<typeof repowiseQuery>,aliases:string
   const targets=query.repo!=='all'?[query.repo]:nativeAll?['all']:aliases;
   return targets.map(repo=>({method:'tools/call' as const,params:{name:query.tool,arguments:{...query.arguments,repo}}}));
 }
-function unpack(result:unknown){const value=result as {content?:{type:string;text?:string}[];isError?:boolean};const text=value.content?.filter(c=>c.type==='text').map(c=>c.text??'').join('\n');if(text){try{return {isError:!!value.isError,result:JSON.parse(text)};}catch{return {isError:!!value.isError,result:text};}}return result;}
+function unpack(result:unknown){const value=result as {content?:{type:string;text?:string}[];isError?:boolean};const text=value.content?.filter(c=>c.type==='text').map(c=>c.text??'').join('\n');if(text!==undefined){if(!text)return {isError:!!value.isError,result:''};try{return {isError:!!value.isError,result:JSON.parse(text)};}catch{return {isError:!!value.isError,result:text};}}return result&&typeof result==='object'?result:{result};}
 export function guardRepowisePaths(arguments_:Record<string,unknown>|undefined,roots:{path:string}[]){
-  for(const key of ['targets','changed_files','source','target','scope','path','file_path']){
-    const values=arguments_?.[key];for(const value of Array.isArray(values)?values:[values]){
-      if(typeof value!=='string')continue;
+  const visit=(value:unknown):void=>{
+    if(typeof value==='string'){
       if(value.split(/[\\/]/).includes('..'))throw new Error('Путь запроса выходит за границы репозитория.');
       if(path.isAbsolute(value)||path.win32.isAbsolute(value)){
         const identity=folderIdentity(value),inside=roots.some(root=>{const parent=folderIdentity(root.path),separator=path.win32.isAbsolute(root.path)?'\\':'/';return identity===parent||identity.startsWith(parent+separator);});
         if(!inside)throw new Error('Путь запроса не входит в текущее пространство.');
       }
+      return;
     }
-  }
+    if(Array.isArray(value)){for(const item of value)visit(item);return;}
+    if(value&&typeof value==='object')for(const item of Object.values(value))visit(item);
+  };
+  if(arguments_)visit(arguments_);
 }
 export async function queryRepowise(request:Request,query:z.infer<typeof repowiseQuery>,dataDir:string,options:ProcessOptions){
   const layout=repowiseLayout(request,dataDir),status=await inspectRepowise(request,dataDir,options);if(query.operation==='context')return status;
   guardRepowisePaths(query.arguments,query.repo==='all'?layout.roots:layout.roots.filter(r=>r.alias===query.repo));
   if(!status.prepared)throw new Error('Индексы этого пространства/checkout не подготовлены. Вызовите operation=prepare, затем context для проверки готовности.');
-  if(status.stale&&!status.error&&query.operation==='call'&&query.tool!=='get_overview')throw new Error('После индексации изменились файлы или коммит. Вызовите operation=prepare и дождитесь busy=false, prepared=true, stale=false.');
+  if(status.busy&&query.operation==='call'&&query.tool!=='get_overview')throw new Error('Подготовка или обновление индекса ещё выполняется (busy=true). Повторно prepare не вызывайте; проверьте operation=context или используйте get_overview.');
+  if(status.stale&&query.operation==='call'&&query.tool!=='get_overview')throw new Error(status.error?`Последнее обновление индекса завершилось с ошибкой: ${status.error} Для просмотра сохранённого обзора доступен только get_overview.`:'После индексации изменились файлы или коммит. Вызовите operation=prepare и дождитесь busy=false, prepared=true, stale=false.');
   const calls=repowiseCalls(query,layout.roots.map(r=>r.alias));
   const results=await repowiseMcp(layout.directory,calls,{...options,safePaths:layout.roots.map(r=>r.path)});
   if(query.operation==='list_tools')return discoverReadTools(results[0],new Set(repowiseReadTools),query.tool);
-  return {scope:layout.roots,stale:!!status.stale,updatedAt:status.updatedAt,freshnessWarning:status.freshnessWarning??null,results:results.map((result,index)=>({repo:(calls[index]!.params as {arguments:{repo:string}}).arguments.repo,...unpack(result) as object}))};
+  return {scope:layout.roots,stale:!!status.stale,updatedAt:status.updatedAt,freshnessWarning:status.freshnessWarning??null,results:results.map((result,index)=>({...unpack(result) as object,repo:(calls[index]!.params as {arguments:{repo:string}}).arguments.repo}))};
 }

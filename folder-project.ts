@@ -3,9 +3,10 @@ import { z } from 'zod';
 import type { PluginBbSdk } from '@get-bb/plugin-sdk';
 
 export const folderProjectInput=z.object({hostId:z.string().min(1),path:z.string().trim().min(1).max(2048),name:z.string().trim().max(100).default('')});
-const folderFlavor=(value:string)=>/^(?:[a-z]:[\\/]|\\\\|\/\/)/i.test(value)?path.win32:path.posix;
+export const stripVerbatimPrefix=(value:string)=>value.replace(/^\\\\\?\\UNC\\/i,'\\\\').replace(/^\\\\\?\\/,'');
+export const folderFlavor=(value:string)=>/^(?:[a-z]:[\\/]|\\\\)/i.test(stripVerbatimPrefix(value))?path.win32:path.posix;
 export function folderIdentity(value:string) {
-  const clean=value.replace(/^\\\\\?\\UNC\\/i,'\\\\').replace(/^\\\\\?\\/,'');
+  const clean=stripVerbatimPrefix(value);
   const flavor=folderFlavor(clean);
   const normalized=flavor.normalize(clean).replace(/[\\/]+$/,'');return flavor===path.win32?normalized.toLowerCase():normalized;
 }

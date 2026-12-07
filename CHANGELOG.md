@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.4
+
+- Keep Repowise indexing alive beyond host RPC deadlines with retained worker
+  leases, render `::browser-complete` notices in BB chat, and clamp directive
+  labels.
+- Update to `@get-bb/plugin-sdk` `0.6.216`, replace the custom CLI parser with
+  `defineCli`, switch thread transfer failures to native error toasts, use
+  native clipboard and delete confirmation dialogs, and add sidebar thread
+  shortcuts and reconnect refreshes.
+- Fix UNC/POSIX path classification, process pipe draining and timeouts,
+  nested Repowise path checks, stale/busy `queryRepowise` guards, cross-project
+  thread inheritance maps, and optional shared-space `thread_transfer` scope;
+  remove unused UI scaffold files and dependencies.
+
 ## 0.2.3
 
 - Refresh existing Git indexes in one Repowise workspace pass. Ignore the
