@@ -5,7 +5,7 @@ import { spaceSchema, validateSpace, contextForSpace, type Space } from './model
 import { readThreadBinding } from './threads.ts';
 import { githubRepositoryUrl } from './github.ts';
 import { gitRepository } from './repository.ts';
-import { workspaceHostContract,workspaceStatus,workspaceSoftware,workspaceSyncResult } from './workspace-contract.ts';
+import { workspaceHostSignals,workspaceHostContract,workspaceStatus,workspaceSoftware,workspaceSyncResult } from './workspace-contract.ts';
 import { workspaceRoots } from './workspace-model.ts';
 import { folderProjectInput,makeFolderProjectAdder } from './folder-project.ts';
 import { transferInput,transferResult,makeThreadTransfer } from './thread-transfer.ts';
@@ -37,9 +37,11 @@ export const rpcContract=defineRpcContract({
   thread_bindings:{input:z.object({threadIds:z.array(z.string().min(1)).max(200)}),output:z.object({bindings:z.array(z.object({threadId:z.string(),spaceId:z.string().nullable(),scope:z.enum(['space','project'])}))})},
 });
 export default async function plugin(bb:BbPluginApi){
-  const host=bb.hosts.experimental_client({contract:workspaceHostContract});
+  const host=bb.hosts.experimental_client({contract:workspaceHostContract,experimental_signals:workspaceHostSignals});
   const syncing=new Set<string>();
-  const contextJobs=new Map<string,Promise<unknown>>(),contextErrors=new Map<string,string>();
+  host.experimental_onSignal('repowise_finished',({hostId,payload})=>{
+    bb.realtime.publish('repowise-changed',{id:payload.id,hostId});
+  });
   const disposeContext=new AbortController();bb.onDispose(()=>disposeContext.abort());
   const db=bb.storage.database();
   db.exec('CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL); INSERT OR IGNORE INTO state VALUES (1,0)');
@@ -72,15 +74,13 @@ export default async function plugin(bb:BbPluginApi){
     const roots=contextRoots(space,await projects(),hostId,projectId,environmentPath);if(!roots.length)throw new Error('На устройстве нет папок этого пространства.');
     return {spaceId:space.id,name:space.name,roots};
   }
-  function startRepowise(input:Awaited<ReturnType<typeof repowiseInput>>,hostId:string){
-    const key=hostId+'|'+JSON.stringify(input);if(contextJobs.has(key))return false;contextErrors.delete(key);
-    const task=host.call('repowise_sync',input,{hostId,signal:disposeContext.signal,timeoutMs:3600000});contextJobs.set(key,task);
-    void task.catch(error=>{contextErrors.set(key,error instanceof Error?error.message:String(error));}).finally(()=>{contextJobs.delete(key);bb.realtime.publish('repowise-changed',{id:input.spaceId,hostId});});
-    return true;
+  async function startRepowise(input:Awaited<ReturnType<typeof repowiseInput>>,hostId:string){
+    const {started}=await host.call('repowise_sync',input,{hostId,signal:disposeContext.signal});
+    if(started)bb.realtime.publish('repowise-changed',{id:input.spaceId,hostId});
+    return started;
   }
-  async function repowiseState(input:Awaited<ReturnType<typeof repowiseInput>>,hostId:string){
-    const key=hostId+'|'+JSON.stringify(input),status=await host.call('repowise_inspect',input,{hostId,timeoutMs:120000});
-    return {...status,busy:status.busy||contextJobs.has(key),error:contextErrors.get(key)??status.error};
+  function repowiseState(input:Awaited<ReturnType<typeof repowiseInput>>,hostId:string){
+    return host.call('repowise_inspect',input,{hostId,timeoutMs:120000});
   }
   async function workspaceInput(id:string,hostId:string,requireGroup=false){
     const space=read().find(s=>s.id===id);if(!space)throw new Error('Сначала сохраните пространство.');
@@ -108,9 +108,9 @@ export default async function plugin(bb:BbPluginApi){
     agents_status:async({hostId}:{hostId:string})=>({busy:agentsJobs.has(hostId),error:agentsErrors.get(hostId)??null,last:agentsLast.get(hostId)??null}),
     agents_sync:async({hostId,revision:expected}:{hostId:string;revision:number})=>{if(expected!==revision())throw new Error('Настройки изменились. Обновите страницу.');return {started:refreshAgents(hostId)};},
     repowise_software:async({hostId,checkLatest}:{hostId:string;checkLatest:boolean})=>host.call('repowise_software',{checkLatest},{hostId,timeoutMs:120000}),
-    repowise_install:async({hostId}:{hostId:string})=>{const result=await host.call('repowise_install',{},{hostId,timeoutMs:1500000});for(const key of contextErrors.keys())if(key.startsWith(hostId+'|'))contextErrors.delete(key);bb.realtime.publish('repowise-changed',{hostId});return result;},
+    repowise_install:async({hostId}:{hostId:string})=>{const result=await host.call('repowise_install',{},{hostId,timeoutMs:1500000});bb.realtime.publish('repowise-changed',{hostId});return result;},
     repowise_status:async({id,hostId}:{id:string;hostId:string})=>repowiseState(await repowiseInput(id,hostId),hostId),
-    repowise_sync:async({id,hostId,revision:expected}:{id:string;hostId:string;revision:number})=>{if(expected!==revision())throw new Error('Настройки изменились. Обновите страницу.');return {started:startRepowise(await repowiseInput(id,hostId),hostId)};},
+    repowise_sync:async({id,hostId,revision:expected}:{id:string;hostId:string;revision:number})=>{if(expected!==revision())throw new Error('Настройки изменились. Обновите страницу.');return {started:await startRepowise(await repowiseInput(id,hostId),hostId)};},
     thread_transfer:transfer,
     project_from_folder:async(input:z.input<typeof folderProjectInput>)=>{const result=await addFolderProject(input),p=result.project;bb.realtime.publish('catalog-changed',{});return {project:{id:p.id,name:p.name,githubUrl:githubRepositoryUrl(p.gitRemoteUrl),repository:gitRepository(p.gitRemoteUrl),sources:p.sources.map(s=>({hostId:s.hostId,path:s.path}))},reused:result.reused};},
     workspace_software:async({hostId,checkLatest}:{hostId:string;checkLatest:boolean})=>host.call('software',{checkLatest},{hostId,timeoutMs:120000}),
@@ -151,7 +151,7 @@ export default async function plugin(bb:BbPluginApi){
       const thread=await bb.sdk.threads.get({threadId:ctx.threadId});if(!thread.environmentId)throw new Error('У треда нет рабочей среды.');
       const environment=await bb.sdk.environments.get({environmentId:thread.environmentId});
       const workspace=await repowiseInput(space.id,environment.hostId,ctx.projectId,environment.path);
-      if(input.operation==='prepare')return bounded({started:startRepowise(workspace,environment.hostId),hint:'Проверяйте operation=context до prepared=true, busy=false, stale=false. Если busy=true, подготовка уже идёт; повторно prepare не вызывайте. Если busy=false и error задана, сообщите об ошибке и проверьте исходники.'});
+      if(input.operation==='prepare')return bounded({started:await startRepowise(workspace,environment.hostId),hint:'Проверяйте operation=context до prepared=true, busy=false, stale=false. Если busy=true, подготовка уже идёт; повторно prepare не вызывайте. Если busy=false и error задана, сообщите об ошибке и проверьте исходники.'});
       if(input.operation==='context')return bounded(await repowiseState(workspace,environment.hostId));
       return {content:[{type:'text' as const,text:bounded(await host.call('repowise_query',{workspace,query:{operation:input.operation,repo:input.repo,tool:input.tool,arguments:input.arguments}},{hostId:environment.hostId,signal:ctx.signal,timeoutMs:180000}))}]};
     },

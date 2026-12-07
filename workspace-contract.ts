@@ -14,12 +14,13 @@ export const workspaceSyncResult=z.object({
 });
 export const workspaceRequest=z.object({spaceId:z.string().uuid(),group:z.string().trim().max(100),roots:z.array(workspaceRoot).min(1).max(80)});
 export const workspaceSoftware=z.object({installedVersion:z.string().nullable(),binary:z.string().nullable(),managed:z.boolean(),latestVersion:z.string().nullable(),releaseUrl:z.string().nullable(),checkedAt:z.number().nullable(),updateAvailable:z.boolean(),supported:z.boolean(),error:z.string().nullable()});
+export const workspaceHostSignals={repowise_finished:{payload:z.object({id:z.string().uuid()})}};
 export const workspaceHostContract=defineRpcContract({
   agents_sync:{input:agentsRequest,output:agentsResult},
   repowise_software:{input:z.object({checkLatest:z.boolean()}),output:repowiseSoftware},
   repowise_install:{input:z.object({}),output:repowiseSoftware},
   repowise_inspect:{input:repowiseRequest,output:repowiseStatus},
-  repowise_sync:{input:repowiseRequest,output:repowiseStatus},
+  repowise_sync:{input:repowiseRequest,output:z.object({started:z.boolean()})},
   repowise_query:{input:z.object({workspace:repowiseRequest,query:repowiseQuery}),output:z.unknown()},
   software:{input:z.object({checkLatest:z.boolean()}),output:workspaceSoftware},
   install:{input:z.object({}),output:workspaceSoftware},
