@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createHash,randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { fetchPypi } from './repowise-download.ts';
 import { newerVersion } from './workspace-software.ts';
 import { managedUvExecutable,ensureManagedUv,uvAssetName } from './managed-uv.ts';
 
@@ -60,9 +61,11 @@ async function runtimeAt(dataDir:string,options:Options):Promise<Runtime|null>{
   return null;
 }
 async function download(url:string,options:Options,limit:number):Promise<Buffer>{
-  const response=await (options.fetch??fetch)(url,{headers:{'User-Agent':'BB-Project-Spaces','Accept':url.endsWith('/json')?'application/json':'application/octet-stream'},signal:AbortSignal.any([AbortSignal.timeout(90000),...(options.signal?[options.signal]:[])])});
-  if(!response.ok)throw new Error(`PyPI: HTTP ${response.status}`);
-  if(Number(response.headers.get('content-length'))>limit)throw new Error('Файл Repowise превышает допустимый размер.');
+  const headers={'User-Agent':'BB-Project-Spaces','Accept':url.endsWith('/json')?'application/json':'application/octet-stream'};
+  const signal=AbortSignal.any([AbortSignal.timeout(90000),...(options.signal?[options.signal]:[])]);
+  const response=options.fetch?await options.fetch(url,{headers,signal}):await fetchPypi(url,headers,signal);
+  if(!response.ok){await response.body?.cancel();throw new Error(`PyPI: HTTP ${response.status}`);}
+  if(Number(response.headers.get('content-length'))>limit){await response.body?.cancel();throw new Error('Файл Repowise превышает допустимый размер.');}
   const reader=response.body?.getReader();if(!reader)throw new Error('PyPI вернул пустой ответ.');
   const chunks:Uint8Array[]=[];let size=0;
   try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.length;if(size>limit)throw new Error('Файл Repowise превышает допустимый размер.');chunks.push(value);}}finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
@@ -77,7 +80,13 @@ export async function inspectRepowiseSoftware(dataDir:string,checkLatest:boolean
   const binary=await repowiseExecutable(dataDir),run=options.run??softwareCommand;let installedVersion:string|null=null,error:string|null=null;
   try{installedVersion=parseRepowiseVersion(await run(binary,['--version'],{cwd:dataDir,signal:options.signal,timeoutMs:10000}));if(!installedVersion)error='Repowise вернул неизвестный формат версии.';}catch(cause){if((cause as NodeJS.ErrnoException).code!=='ENOENT')error=cause instanceof Error?cause.message:String(cause);}
   let release=options.fetch?null:cached;
-  if(checkLatest)try{release=await latestRelease(options,true);}catch(cause){error=`Проверка обновлений не выполнена: ${cause instanceof Error?cause.message:String(cause)}`;}
+  if(checkLatest)try{release=await latestRelease(options,true);}catch(cause){
+    options.signal?.throwIfAborted();
+    const reason=cause instanceof Error?(cause.cause??cause):undefined;
+    const code=reason instanceof Error?(reason as NodeJS.ErrnoException).code:undefined;
+    const detail=code==='ECONNRESET'?'соединение сброшено (ECONNRESET)':code??(cause instanceof Error?cause.message:String(cause));
+    error=`Проверка обновлений: запрос с устройства к pypi.org завершился ошибкой — ${detail}.`;
+  }
   const latestVersion=release?.release.info.version??null,runtime=await runtimeAt(dataDir,options);
   return {installedVersion,binary:installedVersion?binary:null,managed:!!installedVersion&&path.isAbsolute(binary),latestVersion,releaseUrl:latestVersion?`https://pypi.org/project/repowise/${latestVersion}/`:null,checkedAt:release?.checkedAt??null,updateAvailable:!!(installedVersion&&latestVersion&&newerVersion(latestVersion,installedVersion)),supported:!!runtime||!!uvAssetName(),installer:runtime?.kind??(uvAssetName()?'uv':null),error};
 }

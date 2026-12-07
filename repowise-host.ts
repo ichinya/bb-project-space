@@ -62,7 +62,7 @@ export async function inspectRepowise(request:Request,dataDir:string,options:Pro
   const prepared=rows.every(root=>root.indexed)&&await exists(path.join(directory,manifestName));
   const stage=activeStages.get(directory)??state.stage??null;
   const interrupted=!!stage&&stage.elapsedMs===undefined&&!busy;
-  const previousError=state.error??(interrupted?`Обновление прервано на этапе «${stage.name}».`:null);
+  const previousError=busy?null:state.error??(interrupted?`Обновление прервано на этапе «${stage.name}».`:null);
   const error=versionError??(!version&&/spawn.*ENOENT/.test(previousError??'')?null:previousError);
   const current=prepared&&!busy?await checkoutFingerprints(roots,options):{};
   const stale=prepared&&(busy||!!previousError||!state.updatedAt||roots.some(root=>current[root.alias]!==null&&current[root.alias]!==state.fingerprints?.[root.alias]));
@@ -74,10 +74,10 @@ export async function inspectRepowise(request:Request,dataDir:string,options:Pro
     retryAt:state.failedAt===undefined?null:state.failedAt+retryDelayMs,updatedAt:state.updatedAt??null,roots:rows};
 }
 
-export async function synchronizeRepowise(request:Request,dataDir:string,options:ProcessOptions):Promise<Status>{
+export function startRepowiseJob(request:Request,dataDir:string,options:ProcessOptions){
   const {directory,roots,manifest}=repowiseLayout(request,dataDir);
   const running=jobs.get(directory);
-  if(running){await running;return inspectRepowise(request,dataDir,options);}
+  if(running)return {started:false,done:running};
   const operation=serialize(async()=>{
     options.signal?.throwIfAborted();
     const state=await stateAt(directory),stateFile=path.join(directory,'state.json');
@@ -170,9 +170,13 @@ export async function synchronizeRepowise(request:Request,dataDir:string,options
       state.error=(prefix+message(cause)).slice(0,3000);state.failedAt=Date.now();await save();
       throw new Error(state.error,{cause});
     }
-  });
+  }).finally(()=>{jobs.delete(directory);activeStages.delete(directory);});
   jobs.set(directory,operation);
-  try{await operation;}finally{jobs.delete(directory);activeStages.delete(directory);}
+  return {started:true,done:operation};
+}
+
+export async function synchronizeRepowise(request:Request,dataDir:string,options:ProcessOptions):Promise<Status>{
+  await startRepowiseJob(request,dataDir,options).done;
   return inspectRepowise(request,dataDir,options);
 }
 

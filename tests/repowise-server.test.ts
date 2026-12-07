@@ -41,7 +41,7 @@ test('both context tools are supplied by default, scope to one space and use the
 test('native lifecycle refresh uses the actual host/worktree, saved toggle and explicit space placement',async()=>{
   const space:Space={id:'5d8b342e-3fbd-4c77-9564-725c77466c97',name:'Space',projectIds:['api'],primaryProjectId:'api',folders:[],contextGroup:'',instructions:''};
   let metadata:Record<string,unknown>={},stale=true;
-  const {bb,harness}=createFakePluginHost({pluginId:'project-spaces',sdk:{projects:{list:async()=>[{id:'api',name:'API',gitRemoteUrl:null,sources:[{type:'local_path',hostId:'other',path:'/wrong'}]}]},threads:{getPluginMetadata:async()=>metadata},environments:{get:async()=>({path:'/worktrees/api',hostId:'actual'})}},experimental_callHostRpc:async call=>({available:true,version:'0.61.0',workspacePath:'/data',prepared:true,stale,busy:false,error:null,updatedAt:1,roots:[]})});
+  const {bb,harness}=createFakePluginHost({pluginId:'project-spaces',sdk:{projects:{list:async()=>[{id:'api',name:'API',gitRemoteUrl:null,sources:[{type:'local_path',hostId:'other',path:'/wrong'}]}]},threads:{getPluginMetadata:async()=>metadata},environments:{get:async()=>({path:'/worktrees/api',hostId:'actual'})}},experimental_callHostRpc:async call=>call.method==='repowise_sync'?{started:true}:({available:true,version:'0.61.0',workspacePath:'/data',prepared:true,stale,busy:false,error:null,updatedAt:1,roots:[]})});
   const thread=makeThreadResponse({id:'thread',projectId:'api',environmentId:'env'});
   try{
     await plugin(bb);await harness.behavior.callRpc('save',{space,revision:0});

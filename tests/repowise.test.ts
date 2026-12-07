@@ -70,6 +70,46 @@ test('old prepared indexes require a freshness baseline; changed evidence is rej
   }finally{assert.ok(temp.startsWith(os.tmpdir()+path.sep));await fs.rm(temp,{recursive:true,force:true});}
 });
 
+test('host acknowledges indexing, deduplicates starts and retains the worker until completion',async()=>{
+  const {experimental_createHostEntryHarness}=await import('@get-bb/plugin-sdk/testing/host');
+  const {default:host}=await import('../host.ts');
+  const data=await fs.mkdtemp(path.join(os.tmpdir(),'ps-index-job-'));
+  const root=path.join(data,'repo'),request={spaceId:space.id,name:'Background',roots:[{name:'Repo',path:root}]};
+  const harness=experimental_createHostEntryHarness(host,{experimental_paths:{dataDir:data,tempDir:data}});
+  try{
+    // Use Node as a fake managed CLI; its init script waits for the test to release it.
+    const software=path.join(data,'software','repowise'),slot='1.0.0-00000000-0000-4000-8000-000000000001';
+    const bin=path.join(software,slot,process.platform==='win32'?'Scripts':'bin');
+    await fs.mkdir(bin,{recursive:true});
+    await fs.copyFile(process.execPath,path.join(bin,process.platform==='win32'?'repowise.exe':'repowise'));
+    await fs.writeFile(path.join(software,'active.json'),JSON.stringify({version:'1.0.0',slot}));
+    await fs.mkdir(root);
+    await fs.writeFile(path.join(root,'init'),`
+      const fs=require('node:fs');
+      const timer=setInterval(()=>{
+        if(!fs.existsSync('release'))return;
+        clearInterval(timer);fs.mkdirSync('.repowise');
+        fs.writeFileSync('.repowise/wiki.db','fixture');fs.writeFileSync('.repowise/state.json','{}');
+      },20);
+    `);
+    const layout=repowiseLayout(request,data);
+    await fs.mkdir(layout.directory,{recursive:true});
+    await fs.writeFile(path.join(layout.directory,'workspace'),'');
+    const caller=new AbortController();
+    assert.deepEqual(await harness.experimental_call('repowise_sync',request,{signal:caller.signal}),{started:true});
+    caller.abort();
+    assert.equal(harness.experimental_getRetainedWorkerLeaseCount(),1);
+    assert.deepEqual(await harness.experimental_call('repowise_sync',request),{started:false});
+    assert.equal((await harness.experimental_call('repowise_inspect',request)).busy,true);
+    await fs.writeFile(path.join(root,'release'),'');
+    for(let i=0;i<500&&harness.experimental_getRetainedWorkerLeaseCount();i++)await new Promise(resolve=>setTimeout(resolve,20));
+    assert.equal(harness.experimental_getRetainedWorkerLeaseCount(),0);
+    assert.deepEqual(harness.experimental_getSignals(),[{signal:'repowise_finished',payload:{id:space.id}}]);
+    const status=await harness.experimental_call('repowise_inspect',request);
+    assert.equal(status.busy,false);assert.equal(status.error,null);assert.equal(status.prepared,true);
+  }finally{await harness.experimental_dispose();await fs.rm(data,{recursive:true,force:true});}
+});
+
 test('workspace timeout preserves usable indexes, last success and stage, then recovers in one pass',async()=>{
   const temp=await fs.mkdtemp(path.join(os.tmpdir(),'ps-repowise-retry-'));
   try{

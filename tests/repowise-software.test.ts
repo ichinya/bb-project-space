@@ -66,6 +66,16 @@ test('offline update checks preserve the installed version and report the networ
     await installRepowiseSoftware(f.data,f.options);const value=await inspectRepowiseSoftware(f.data,true,{...f.options,fetch:(async()=>{throw new Error('offline');}) as typeof fetch});assert.equal(value.installedVersion,'9.0.0');assert.match(value.error??'',/offline/);
   }finally{await f.cleanup();}
 });
+test('a reset during the PyPI check identifies the endpoint and preserves the installed version',async()=>{
+  const f=await fixture();
+  try{
+    await installRepowiseSoftware(f.data,f.options);
+    const reset=Object.assign(new Error('read ECONNRESET'),{code:'ECONNRESET'});
+    const status=await inspectRepowiseSoftware(f.data,true,{...f.options,fetch:async()=>{throw new TypeError('fetch failed',{cause:reset});}});
+    assert.equal(status.installedVersion,'9.0.0');
+    assert.match(status.error??'',/pypi\.org.*ECONNRESET/);
+  }finally{await f.cleanup();}
+});
 test('an active installation lock rejects another install without deleting its owner lock',async()=>{
   const f=await fixture();try{const root=path.join(f.data,'software','repowise');await fs.mkdir(root,{recursive:true});const lock=path.join(root,'install.lock'),owner=JSON.stringify({pid:process.pid});await fs.writeFile(lock,owner);await assert.rejects(()=>installRepowiseSoftware(f.data,f.options),/уже выполняется/);assert.equal(await fs.readFile(lock,'utf8'),owner);assert.equal(f.venvs(),0);}finally{await f.cleanup();}
 });
