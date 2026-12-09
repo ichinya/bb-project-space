@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.5
+
+- Update dev dependencies to current majors: `better-sqlite3` `13`, `typescript`
+  `7`, `@types/node` `26`, and `@types/better-sqlite3` `9`, plus in-range
+  refreshes; restore the `cron-parser` and `hono` devDependencies the SDK test
+  harness imports at runtime.
+- Add a `*.css` module declaration so `tsc` passes under TypeScript 7's
+  stricter side-effect import checks, and include it in `tsconfig`.
+
 ## 0.2.4
 
 - Keep Repowise indexing alive beyond host RPC deadlines with retained worker
