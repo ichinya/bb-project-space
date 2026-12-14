@@ -33,7 +33,7 @@ export function ProfileSettings({space,projects,hosts,onChange}:Props) {
       projects:Object.fromEntries(Object.entries(prefs.projects).map(([id,v])=>[id,clean(v)]))});
     setSelected('');
   }
-  return <SettingsSection title="Профили и уведомления" summary={'Профилей: '+prefs.profiles.length}>
+  return <SettingsSection className="ps-preferences" title="Профили и уведомления" summary={'Профилей: '+prefs.profiles.length}>
     <div className="ps-actions">{presets.map(preset=>
       <button key={preset.name} type="button" disabled={prefs.profiles.length>=12} onClick={()=>add(preset)}>+ {preset.name}</button>)}</div>
     {current&&<fieldset className="ps-profile">
@@ -56,13 +56,15 @@ export function ProfileSettings({space,projects,hosts,onChange}:Props) {
       <label>Шаблон первого сообщения<textarea rows={3} maxLength={4000} value={current.prompt??''} onChange={e=>update({prompt:e.target.value})}/></label>
       <button type="button" onClick={remove}>Убрать профиль</button>
     </fieldset>}
-    <label>Для кого применить настройки<select value={projectId} onChange={e=>setScope(e.target.value)}>
+    <div className="ps-defaults">
+    <label>Область настроек<select value={projectId} onChange={e=>setScope(e.target.value)}>
       <option value="">Всё пространство</option>{space.projectIds.map(id=><option key={id} value={id}>{projects.find(p=>p.id===id)?.name??id}</option>)}</select></label>
     <label>Профиль по умолчанию<select value={values.profileId??''} onChange={e=>defaults({profileId:e.target.value||undefined})}>
       <option value="">{projectId?'Как в пространстве':'Настройки BB'}</option>{prefs.profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
     <label>Уведомления<select value={values.notifications??'inherit'} onChange={e=>defaults({notifications:e.target.value as Level})}>
       <option value="inherit">{projectId?'Как в пространстве':'Настройки BB'}</option>
       <option value="all">Все события</option><option value="input-only">Только запросы ввода</option><option value="muted">Без уведомлений</option></select></label>
+    </div>
     <p className="ps-muted">Правила применяются к привязанным чатам через Push notifications. Личный выбор в меню чата сохраняется. Ограничения родительского чата действуют и для дочерних.</p>
   </SettingsSection>;
 }

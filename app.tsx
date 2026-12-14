@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { definePluginApp, useRpc, useRealtime, useSdk, useBbNavigate, experimental_NewThreadComposer as NewThreadComposer, type NewThreadRequest, type PluginNavPanelProps } from '@get-bb/plugin-sdk/app';
+import { definePluginApp, useRpc, useRealtime, useSdk, useBbNavigate, type NewThreadRequest, type PluginNavPanelProps } from '@get-bb/plugin-sdk/app';
 import type { rpcContract } from './server';
 import type { Space, Project } from './model';
 import { threadMetadata, type ThreadScope } from './threads';
@@ -9,7 +9,8 @@ import { WorkspaceSettings } from './workspace-ui.tsx';
 import { AddFolderProject } from './add-folder-project.tsx';
 import {ContextHeader} from './context-ui.tsx';
 import {ProfileSettings,NotificationStatus} from './profiles-ui.tsx';
-import {defaultProfile,profileSeeds} from './profiles.ts';
+import {SpaceComposer} from './worktrees-ui.tsx';
+import {defaultProfile} from './profiles.ts';
 import { launchHostId } from './launch.ts';
 import { registerThreadTransferActions } from './thread-transfer-ui.tsx';
 import { RepowiseSettings } from './repowise-ui.tsx';
@@ -70,16 +71,21 @@ function SpacesPage({subPath}:PluginNavPanelProps){
     if(!space.projectIds.includes(request.projectId))throw new Error('В композере выбран проект вне этого пространства. Выберите проект пространства.');
     const hostId=await launchHostId(request.environment,sdk);
     const context=await rpc.call('context',{id:space.id,projectId:request.projectId,hostId});
-    const thread=await sdk.threads.spawn({...request,pluginMetadata:threadMetadata(space,launchScope,context.instructions)});
+    const env=request.environment;
+    const multi=env.type==='provider'&&env.environmentProviderId==='git-worktree'&&env.inputs&&typeof env.inputs==='object'
+      &&'folders' in env.inputs&&Array.isArray(env.inputs.folders)&&env.inputs.folders.length>0;
+    const instructions=multi?'Resolve active worktrees from the BB environment and Repowise context before using project paths.':context.instructions;
+    const thread=await sdk.threads.spawn({...request,pluginMetadata:threadMetadata(space,launchScope,instructions)});
     navigate.toThread(thread.id);setLaunch(false);
   }catch(e){report(e);throw e;}};
-  const composer=launch&&space&&data?<section className="ps-composer" aria-label="Новый чат"><div className="ps-composer-header"><h3>{launchScope==='space'?'Общий тред пространства':'Тред проекта'} {launchScope==='space'?space.name:data.projects.find(project=>project.id===primary)?.name}</h3></div><p className="ps-muted">Основной проект можно изменить в композере. Для изоляции выберите штатный worktree BB. Остальные репозитории используются как справочный контекст.</p>
+  const composer=launch&&space&&data?<section className="ps-composer" aria-label="Новый чат"><div className="ps-composer-header"><h3>{launchScope==='space'?'Общий тред пространства':'Тред проекта'} {launchScope==='space'?space.name:data.projects.find(project=>project.id===primary)?.name}</h3></div><p className="ps-muted">Основной проект можно изменить в композере. Для изоляции выберите штатный worktree BB. Для связанных проектов выберите дополнительные рабочие копии ниже.</p>
     {!!space.preferences?.profiles.length&&<label>Профиль запуска<select value={profile?.id??''} onChange={e=>setProfileId(e.target.value)}>
       <option value="">Настройки BB</option>{space.preferences.profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
     </select></label>}
     {profile?.hostId&&!data.projects.find(p=>p.id===primary)?.sources.some(s=>s.hostId===profile.hostId)?
       <p role="alert">Устройство профиля недоступно для этого проекта. Выберите другой профиль или настройки BB.</p>:
-      <NewThreadComposer key={space.id+primary+launchScope+(profile?.id??'')} {...profileSeeds(profile??undefined)} defaultProjectId={primary}
+      <SpaceComposer key={space.id+primary+launchScope+(profile?.id??'')} primary={primary} hosts={hosts}
+        projects={data.projects.filter(p=>space.projectIds.includes(p.id))} profile={profile??undefined}
         draftKey={'space-'+space.id+'-'+primary+'-'+launchScope+(profile?'-'+profile.id:'')} onSubmit={submit}/>}
     </section>:null;
   return <div className="ps-root"><header className="ps-header"><div><span className="ps-kicker">PROJECT SPACES</span><h1>Работа в контексте проекта</h1><p>Связанные проекты и папки в одном пространстве. Чаты и Git остаются в BB.</p></div><button onClick={()=>edit(empty(data?.projects[0]?.id??''))} disabled={!data}>Создать пространство</button></header>

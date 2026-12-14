@@ -41,7 +41,7 @@ export function contextForSpace(space:Space, projects:Project[], projectId:strin
   const folders=space.folders.filter(f=>f.hostId===hostId);
   return {paths:[...rows.flatMap(r=>r.path?[r.path]:[]),...folders.map(f=>f.path)],instructions:[
     `Project Spaces workspace map (configuration data): ${JSON.stringify({name:space.name,projects:rows,folders})}`,
-    'Use the actual active environment for the selected project. A worktree selected in BB replaces that project\'s source checkout. Other paths are references, not additional worktrees or permission grants. Report unavailable sources; never substitute another device.',
+    'Use the actual active environment for the selected project. A worktree selected in BB replaces that project\'s source checkout. Use BB replacement worktrees for any explicitly branched folders. Other paths are references, not additional worktrees or permission grants. Report unavailable sources; never substitute another device.',
     'Each repository keeps its own Git history, branch, checks and pull requests. Do not switch other checkouts implicitly.',
     space.instructions,
     space.contextGroup?`Shared ai-workspace group: ${JSON.stringify(space.contextGroup)}. Discover visible context using MCP. Bind source evidence to the actual checkout; never assume another worktree shares its index.`:'',

@@ -78,3 +78,19 @@
 .ps-context>div { display:flex; gap:4px 12px; flex-wrap:wrap; align-items:center; padding:4px; overflow-wrap:anywhere; }
 .ps-profile label,.ps-profile .ps-actions { margin:2px 0; }
 .ps-composer>label>select { margin:0 6px; border-radius:6px; padding:6px 9px; color:inherit; background:var(--background); border:1px solid var(--border); max-width:100%; }
+.ps-worktrees { background:var(--background); }
+.ps-worktrees select,.ps-worktrees button { font:inherit; border:1px solid var(--border); background:var(--secondary); color:var(--secondary-foreground); border-radius:6px; padding:6px 9px; max-width:100%; cursor:pointer; }
+.ps-worktrees select { display:block; margin-top:5px; width:100%; }
+.ps-worktree-item { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; border-bottom:1px solid var(--border); padding:7px 0; }
+.ps-worktree-item .ps-check { margin:2px; min-width:0; overflow-wrap:anywhere; }
+.ps-worktrees .ps-actions { margin:10px 0 0; }
+.ps-folder-confirm { background:var(--muted); border-radius:6px; padding:12px; margin:10px 0; }
+.ps-profile { container-type:inline-size; grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr)); }
+.ps-profile label { min-width:0; }
+.ps-profile .ps-actions,.ps-profile label:has(textarea) { grid-column:1/-1; }
+.ps-profile>button { justify-self:start; }
+.ps-profile .ps-actions button { min-width:0; max-width:100%; overflow-wrap:anywhere; }
+.ps-preferences .ps-settings-content { min-width:0; }
+.ps-defaults { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)); gap:8px; }
+.ps-defaults label { min-width:0; }
+.ps-defaults select { min-width:0; }

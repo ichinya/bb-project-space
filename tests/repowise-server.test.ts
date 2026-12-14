@@ -14,12 +14,13 @@ test('Repowise software installation and version checks stay on the explicitly s
 test('both context tools are supplied by default, scope to one space and use the active host/worktree',async()=>{
   const space:Space={id:'5d8b342e-3fbd-4c77-9564-725c77466c97',name:'Space',projectIds:['api','web'],primaryProjectId:'api',folders:[{hostId:'actual',path:'/docs'}],contextGroup:'group-a',instructions:''};
   let metadata:Record<string,JsonValue>={};
+  const additionalPaths:{path:string;replaces:string}[]=[];
   const {bb,harness}=createFakePluginHost({pluginId:'project-spaces',agentSkillIds:['project-spaces'],sdk:{
     projects:{list:async()=>[
       {id:'api',name:'API',gitRemoteUrl:null,sources:[{type:'local_path',hostId:'actual',path:'/api'}]},
       {id:'web',name:'Web',gitRemoteUrl:null,sources:[{type:'local_path',hostId:'actual',path:'/web'}]},
       {id:'other',name:'Other',gitRemoteUrl:null,sources:[{type:'local_path',hostId:'actual',path:'/outside'}]},
-    ]},threads:{getPluginMetadata:async()=>metadata,get:async()=>({environmentId:'env'})},environments:{get:async()=>({path:'/worktrees/api',hostId:'actual'})},
+    ]},threads:{getPluginMetadata:async()=>metadata,get:async()=>({environmentId:'env'})},environments:{get:async()=>({path:'/worktrees/api',hostId:'actual',additionalPaths})},
   },experimental_callHostRpc:async call=>call.method==='repowise_inspect'?{available:true,version:'0.60.1',workspacePath:'/plugin/data',prepared:true,busy:false,error:null,updatedAt:1,roots:[]}:{ok:true}});
   try{
     await plugin(bb);await harness.behavior.callRpc('save',{space,revision:0});
@@ -31,6 +32,10 @@ test('both context tools are supplied by default, scope to one space and use the
     assert.deepEqual((call.input as {roots:{path:string}[]}).roots.map(r=>r.path),['/worktrees/api','/web','/docs']);
     await harness.behavior.callAgentTool('project_spaces_repowise',{operation:'call',tool:'get_context',arguments:{targets:['handler']}},{threadId:'thread',projectId:'api'});
     const query=harness.inspection.experimental_hostRpcCalls.at(-1)!;assert.equal(query.method,'repowise_query');assert.equal((query.input as {query:{repo:string}}).query.repo,'all');
+    additionalPaths.push({path:'/worktrees/web',replaces:'/web'});
+    await harness.behavior.callAgentTool('project_spaces_repowise',{operation:'context'},{threadId:'thread',projectId:'api'});
+    const updated=harness.inspection.experimental_hostRpcCalls.at(-1)!;
+    assert.deepEqual((updated.input as {roots:{path:string}[]}).roots.map(r=>r.path),['/worktrees/api','/worktrees/web','/docs']);
     metadata={spaceId:null};
     const outsideTool=await harness.behavior.callAgentTool('project_spaces_repowise',{operation:'context'},{threadId:'thread',projectId:'api'});
     assert.equal(typeof outsideTool==='object'&&outsideTool.isError,true);assert.match(JSON.stringify(outsideTool),/вне пространств/);

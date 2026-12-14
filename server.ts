@@ -11,7 +11,7 @@ import { workspaceRoots } from './workspace-model.ts';
 import { folderProjectInput,makeFolderProjectAdder } from './folder-project.ts';
 import { transferInput,transferResult,makeThreadTransfer } from './thread-transfer.ts';
 import { repowiseStatus,repowiseQuery,repowiseSoftware } from './repowise-contract.ts';
-import { contextSpace,contextRoots } from './space-context.ts';
+import { contextSpace,contextRoots,environmentMap,type WorkEnvironment } from './space-context.ts';
 import { continuationSource,makeThreadInheritance } from './thread-inheritance.ts';
 import { makeRepowiseAutomation } from './repowise-automation.ts';
 import { agentContextInstructions,workspaceMapOnly } from './agent-context.ts';
@@ -82,11 +82,27 @@ export default async function plugin(bb:BbPluginApi){
       try{if((await inheritThread(ctx.thread.id,ctx.initiator==='user'?ctx.input.blocks:undefined,{replaceLaunch:continued})).changed)notifications.schedule(ctx.thread.id);}
       catch(cause){bb.log.debug('Thread inheritance skipped: '+String(cause));}
     }
+    if(ctx.thread.environmentId&&read().some(s=>s.projectIds.includes(ctx.thread.projectId))){
+      try{
+        const env=await bb.sdk.environments.get({environmentId:ctx.thread.environmentId});
+        if(env.additionalPaths?.some(p=>p.replaces)){
+          const threadId=ctx.thread.id;
+          const metadata=await bb.sdk.threads.getPluginMetadata({threadId});
+          const space=read().find(s=>s.id===metadata.spaceId&&s.projectIds.includes(ctx.thread.projectId));
+          if(space){
+            const map=environmentMap(space,await projects(),ctx.thread.projectId,env);
+            const current=await bb.sdk.threads.getPluginMetadata({threadId});
+            if(current.spaceId===space.id&&current.workspaceMap===metadata.workspaceMap&&current.workspaceMap!==map)
+              await bb.sdk.threads.updatePluginMetadata({threadId,set:{workspaceMap:map}});
+          }
+        }
+      }catch(cause){bb.log.debug('Worktree map unavailable: '+String(cause));}
+    }
     return {action:'proceed'};
   });
-  async function repowiseInput(id:string,hostId:string,projectId?:string,environmentPath?:string|null){
+  async function repowiseInput(id:string,hostId:string,projectId?:string,environment?:WorkEnvironment){
     const space=read().find(s=>s.id===id);if(!space)throw new Error('Пространство не найдено.');
-    const roots=contextRoots(space,await projects(),hostId,projectId,environmentPath);if(!roots.length)throw new Error('На устройстве нет папок этого пространства.');
+    const roots=contextRoots(space,await projects(),hostId,projectId,environment);if(!roots.length)throw new Error('На устройстве нет папок этого пространства.');
     return {spaceId:space.id,name:space.name,roots};
   }
   async function startRepowise(input:Awaited<ReturnType<typeof repowiseInput>>,hostId:string){
@@ -110,7 +126,7 @@ export default async function plugin(bb:BbPluginApi){
       let space:Space;try{space=contextSpace(read(),metadata,thread.projectId);}catch{return null;}
       const current=read().find(candidate=>candidate.id===space.id);if(!current||current.repowiseAutoRefresh===false)return null;
       const environment=await bb.sdk.environments.get({environmentId:thread.environmentId!});if(!environment.path)return null;
-      return {enabled:true,hostId:environment.hostId,workspace:await repowiseInput(space.id,environment.hostId,thread.projectId,environment.path)};
+      return {enabled:true,hostId:environment.hostId,workspace:await repowiseInput(space.id,environment.hostId,thread.projectId,environment)};
     },
     inspect:repowiseState,start:startRepowise,onError:cause=>bb.log.debug('Repowise automatic refresh skipped: '+String(cause)),
   });
@@ -132,7 +148,7 @@ export default async function plugin(bb:BbPluginApi){
       if(!thread.environmentId)throw new Error('Нет рабочей среды.');
       const env=await bb.sdk.environments.get({environmentId:thread.environmentId});
       if(!env.path)throw new Error('Нет рабочей папки.');
-      return repowiseState(await repowiseInput(space.id,env.hostId,thread.projectId,env.path),env.hostId);
+      return repowiseState(await repowiseInput(space.id,env.hostId,thread.projectId,env),env.hostId);
     },
     notification_status:async()=>notifications.status(),
     notification_retry:async()=>{notifications.schedule();return null;},
@@ -170,14 +186,14 @@ export default async function plugin(bb:BbPluginApi){
   const bounded=(value:unknown)=>{const text=JSON.stringify(value);return text.length<=30000?text:JSON.stringify({truncated:true,preview:text.slice(0,27000),hint:'Запросите один repo и более узкий scope/targets. Для list_tools передайте tool.'});};
   const toolError=(cause:unknown,signal?:AbortSignal)=>{if(signal?.aborted)throw cause;return {content:[{type:'text' as const,text:cause instanceof Error?cause.message:String(cause)}],isError:true};};
   bb.agents.registerTool({
-    name:'project_spaces_repowise',description:'Read code context across every folder/repository of the current Project Space on this thread host. Start with context for aliases/index readiness. prepare starts local indexing without model calls; poll context. list_tools discovers read schemas (optional tool). call defaults to repo=all: federated tools query the workspace; other tools fan out with repo-labelled evidence. Actual active worktree replaces the base checkout; unavailable hosts are never substituted.',
+    name:'project_spaces_repowise',description:'Read code context across every folder/repository of the current Project Space on this thread host. Start with context for aliases/index readiness. prepare starts local indexing without model calls; poll context. list_tools discovers read schemas (optional tool). call defaults to repo=all: federated tools query the workspace; other tools fan out with repo-labelled evidence. Actual working folders replace their base checkouts; unavailable hosts are never substituted.',
     parameters:repowiseQuery.extend({operation:z.enum(['context','prepare','list_tools','call']),spaceId:z.string().uuid().optional()}),
     async execute(input,ctx){
       try{
         const metadata=await bb.sdk.threads.getPluginMetadata({threadId:ctx.threadId});const space=contextSpace(read(),metadata,ctx.projectId,input.spaceId);
         const thread=await bb.sdk.threads.get({threadId:ctx.threadId});if(!thread.environmentId)throw new Error('У треда нет рабочей среды.');
         const environment=await bb.sdk.environments.get({environmentId:thread.environmentId});if(!environment.path)throw new Error('Рабочая папка недоступна.');
-        const workspace=await repowiseInput(space.id,environment.hostId,ctx.projectId,environment.path);
+        const workspace=await repowiseInput(space.id,environment.hostId,ctx.projectId,environment);
         if(input.operation==='prepare')return bounded({started:await startRepowise(workspace,environment.hostId),hint:'Проверяйте operation=context до prepared=true, busy=false, stale=false. Если busy=true, подготовка уже идёт; повторно prepare не вызывайте. Если busy=false и error задана, сообщите об ошибке и проверьте исходники.'});
         if(input.operation==='context')return bounded(await repowiseState(workspace,environment.hostId));
         return {content:[{type:'text' as const,text:bounded(await host.call('repowise_query',{workspace,query:{operation:input.operation,repo:input.repo,tool:input.tool,arguments:input.arguments}},{hostId:environment.hostId,signal:ctx.signal,timeoutMs:180000}))}]};

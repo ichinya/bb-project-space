@@ -25,6 +25,11 @@ Automatic retries wait until `retryAt` and run at the next eligible agent turn.
 keeping repo-labelled evidence. Narrow a large result to one alias/target.
 Honor upstream staleness, confidence, degraded and completeness fields. A new
 worktree must use its own checkout index; never answer from its base index.
+Use BB environment paths for the selected project and each additional worktree.
+A folder with `replaces` points to the task copy for its original checkout.
+The space context CLI shows configured paths. Check the thread environment
+before editing. An extra BB working folder without a replacement can still
+point to a shared checkout. Adding a working folder affects other chats.
 Fast initial indexes contain structure and essential Git facts; a missing
 semantic model or generated wiki is not proof that a symbol or decision is absent.
 Check freshness again after edits/commits. BB turn-start/end lifecycle hooks

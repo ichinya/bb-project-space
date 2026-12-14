@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { PluginBbSdk } from '@get-bb/plugin-sdk';
-import { contextForSpace, type Project, type Space } from './model.ts';
+import {environmentMap} from './space-context.ts';
+import { type Project, type Space } from './model.ts';
 import { threadMetadata } from './threads.ts';
 
 export const transferInput = z.object({
@@ -52,8 +53,7 @@ export function makeThreadTransfer(sdk:Pick<PluginBbSdk,'threads'|'environments'
           const environment=await sdk.environments.get({environmentId:thread.environmentId});
           reusableEnvironment=(environment as {lifecycle?:{phase?:string};status?:string}).lifecycle?.phase!=='destroyed'&&environment.status!=='destroyed';
           if(space&&environment.path){
-            const activeProjects=projects.map(p=>p.id===thread.projectId?{...p,sources:[{hostId:environment.hostId,path:environment.path!},...p.sources.filter(s=>s.hostId!==environment.hostId)]}:p);
-            map=contextForSpace(space,activeProjects,thread.projectId,environment.hostId).instructions;
+            map=environmentMap(space,projects,thread.projectId,environment);
           }
         }catch{/* Retired or missing environments cannot be reused on fork. */}
       }

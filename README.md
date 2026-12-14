@@ -3,14 +3,38 @@
 A BB plugin for related repositories, shared context and project threads.
 Project Spaces uses **ai-workspace** for shared files, notes and groups, and
 **Repowise** for code queries and relationships across the space's repositories.
-Both integrations use the thread's actual device and checkout; the active
-worktree replaces its project's base checkout.
+Both integrations use the thread's actual device. Repowise follows the primary
+worktree and the replacement paths BB supplies for other repositories.
 
 ## Sidebar
 
 The attention center opens the chat that requested input. Completing the read action only acknowledges successful outcomes. Activity in a child moves the family up. Active, unread, pinned and waiting chats bypass the initial 12-branch limit. Use the inactive-projects toggle to reveal empty projects and those quiet for 14 days. Search and archive view ignore this filter.
 
-### Set up context
+### Sidebar views and selection
+
+Switch between spaces, the 30 most recent families and devices. Use Shift-click
+for a range, Ctrl/Cmd + Shift-click to toggle, or the selection button on touch
+screens. Ctrl/Cmd-click opens a split. Copy thread references or review a move
+or copy together. Drop rows onto a space heading, its common chats or a matching
+project to prefill the transfer dialog. Only confirmation runs the operation.
+Moves include descendants. Copies share the original environment when available.
+
+### Profiles and notifications
+
+Use **Профили и уведомления** to add and customize a launch template.
+Choose the default for the space and optionally override it for each project.
+The composer keeps a draft for each profile, project and scope. Templates seed
+the model, reasoning level, host, environment and an initial editable message.
+BB retains control of permissions and all choices are editable before sending.
+
+Space and project notification levels apply only to bound chats, through the
+optional Push notifications plugin. BB parent caps still apply. Personal
+levels take precedence. Changes to a level last applied by Project Spaces
+stop automatic updates for that chat. Check space settings for a retry if
+the notification plugin is unavailable. The context header shows the actual
+working directory and checks Repowise only when you expand it.
+
+## Set up context
 
 1. Create a space and select its projects and primary project. For ai-workspace,
    enter a group under **Общий контекст**, then save settings.
@@ -60,8 +84,8 @@ They do not configure external MCP clients or change global editor settings.
   inherit a unique space; multiple memberships require an explicit choice.
   Explicitly outside threads stay outside. Existing sessions need a restart.
 - Repowise `repo=all` uses native federated operations when supported and fans
-  other reads out with repo-labelled results. The active worktree replaces
-  only its project; other folders stay on the same selected host. New worktrees
+  other reads out with repo-labelled results. Selected worktrees replace
+  the corresponding checkouts on the same host. New worktrees
   prepare their own index rather than querying an unrelated base checkout.
 
 - Keep native thread menus, read/work indicators, pinned families, child threads,
@@ -210,14 +234,25 @@ Removing a space preserves ai-workspace registrations and config files as well.
 
 ### Project execution
 
-Extra folders and other project paths are **reference context**. They do not
-add native agent write permissions. A native BB worktree covers the selected
-project only. Coordinated worktree sets and provider-supported additional roots
-are subsequent features, not capabilities claimed by this release.
+Reference folders give agents context. BB controls write access. In the space
+composer, enable **Несколько worktree**, select a device and check the Git
+repositories that should use isolated working copies. Choose a new native
+Worktree in BB. Each checked repository uses the task branch, with independent
+Git history. The primary repository and all checked projects must have sources
+on the selected device. Changing the project or host requires a fresh selection.
 
-The actual active environment always overrides the primary project's source
-checkout. Missing device sources remain unavailable; they never fall back to a
-different device or a main checkout. Each repository keeps independent Git state.
+BB can branch only folders already registered as working folders of the primary
+project. **Подключить…** opens a confirmation before adding one. This setting
+persists for the project on that device and may grant other chats write access
+on their next turn. Unchecked BB working folders may remain writable in place.
+Disabling multi-worktree mode leaves registrations intact. Manage them under
+BB project settings. Existing environments are never converted on submit.
+
+Repowise queries, index refreshes and the thread context map use BB's actual
+primary path and additional replacement paths. When the environment declares
+a requested folder but supplies no replacement, code queries fail until the
+working copy is available. Reference folders do not automatically become BB
+working folders. Space settings always inspect the base copies.
 
 ## Use
 
@@ -267,34 +302,9 @@ The plugin requires BB 0.51+ and Plugin SDK 0.6.216+. Space/thread organization
 does not require an external context service. ai-workspace and Repowise are
 optional CLIs installed on each selected device; chats use your configured provider.
 
-## Upgrade from 0.1
+## Upgrading
 
-Version 0.2.0 preserves the plugin ID `project-spaces`, saved spaces and thread
-placement. Existing settings remain compatible; automatic AGENTS.md writing is
-opt-in per device. Restart existing agent sessions to load current instructions.
-Git installs tracking `^0.1.x` need an explicit source change to `^0.2.0`; that
-older range does not include the 0.2 release line.
-
-### Sidebar views and selection
-
-Switch between spaces, the 30 most recent families and devices. Use Shift-click
-for a range, Ctrl/Cmd + Shift-click to toggle, or the selection button on touch
-screens. Ctrl/Cmd-click opens a split. Copy thread references or review a move
-or copy together. Drop rows onto a space heading, its common chats or a matching
-project to prefill the transfer dialog. Only confirmation runs the operation.
-Moves include descendants. Copies share the original environment when available.
-
-### Profiles and notifications
-
-Use **Профили и уведомления** to add and customize a launch template.
-Choose the default for the space and optionally override it for each project.
-The composer keeps a draft for each profile, project and scope. Templates seed
-the model, reasoning level, host, environment and an initial editable message.
-BB retains control of permissions and all choices are editable before sending.
-
-Space and project notification levels apply only to bound chats, through the
-optional Push notifications plugin. BB parent caps still apply. Personal
-levels take precedence. Changes to a level last applied by Project Spaces
-stop automatic updates for that chat. Check space settings for a retry if
-the notification plugin is unavailable. The context header shows the actual
-working directory and checks Repowise only when you expand it.
+The plugin keeps the `project-spaces` id, saved spaces and thread bindings.
+Older spaces have no automatic notification rules or launch presets. A previous
+0.x minor range may require an explicit range update. Restart existing agent
+sessions to refresh their instructions.

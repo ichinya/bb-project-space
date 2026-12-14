@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-project-spaces",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "type": "module",
   "repository": {
     "type": "git",
@@ -16,7 +16,7 @@
   },
   "bb": {
     "name": "Project Spaces",
-    "description": "Group related repositories and chats, find questions that need an answer, and share code context across projects.",
+    "description": "Group related chats, track questions and start a task in isolated worktrees across several repositories.",
     "branding": {
       "icon": "./assets/icon.svg"
     },
@@ -28,6 +28,10 @@
     "category": "memory-and-context",
     "secondaryCategories": [
       "thread-management"
+    ],
+    "screenshots": [
+      "./screenshots/worktrees.png",
+      "./screenshots/profiles.png"
     ]
   },
   "scripts": {
@@ -59,6 +63,8 @@
     "workspaces",
     "repowise",
     "ai-workspace",
-    "sidebar"
+    "sidebar",
+    "worktrees",
+    "notifications"
   ]
 }

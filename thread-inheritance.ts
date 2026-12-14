@@ -1,5 +1,6 @@
 import type { PluginBbSdk,PluginDispatchInput } from '@get-bb/plugin-sdk';
-import { contextForSpace, type Project, type Space } from './model.ts';
+import {environmentMap} from './space-context.ts';
+import { type Project, type Space } from './model.ts';
 import { readThreadBinding } from './threads.ts';
 
 type Blocks=PluginDispatchInput['blocks'];
@@ -43,8 +44,8 @@ export function makeThreadInheritance(
         const environment=await sdk.environments.get({environmentId:target.environmentId});
         if(environment.path){
           const projects=await getProjects();
-          const activeProjects=projects.map(p=>p.id===target.projectId?{...p,sources:[{hostId:environment.hostId,path:environment.path!},...p.sources.filter(s=>s.hostId!==environment.hostId)]}:p);
-          return contextForSpace(space,activeProjects,target.projectId,environment.hostId).instructions;
+          try{return environmentMap(space,projects,target.projectId,environment);}
+          catch{return undefined;}
         }
       }catch{/* Keep inherited fallback when environment/project context is unavailable yet. */}
     }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- Select additional repository worktrees at launch. Require confirmation for persistent working folder registration and recheck paths on submit.
+- Resolve additional BB replacement paths for Repowise, launch maps, transfers and continuations. Reject missing replacements.
+- Improve narrow-screen settings and refresh marketplace screenshots.
+
 ## 0.5.0
 
 - Add reusable launch profiles and space and project notification defaults for bound chats. Display the current checkout and on-demand index status in the chat header.
