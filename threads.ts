@@ -4,13 +4,26 @@ export type ThreadScope = 'space' | 'project';
 export type ThreadBinding = { spaceId: string | null; scope: ThreadScope };
 export type GroupableThread = {
   id: string; projectId: string; parentThreadId: string | null;
-  displayTitle: string; updatedAt: number; latestAttentionAt?: number; isPinned: boolean;
-  isArchived: boolean; isHidden: boolean;
+  displayTitle: string; updatedAt: number; lastReadAt?: number | null;
+  latestAttentionAt?: number; experimental_statusChangedAt?: number; createdAt?: number;
+  isPinned: boolean; isArchived: boolean; isHidden: boolean;
 };
 export type ThreadNode<T extends GroupableThread> = { thread: T; children: ThreadNode<T>[]; activityAt?: number };
 
+/** Opening or reading a thread sets updatedAt = lastReadAt; ignore read-only touches. */
+export function threadActivityAt(thread: Pick<GroupableThread, 'updatedAt' | 'lastReadAt' | 'latestAttentionAt' | 'experimental_statusChangedAt' | 'createdAt'>): number {
+  const isOnlyRead = Boolean(thread.updatedAt) && Boolean(thread.lastReadAt) && Math.abs(thread.updatedAt - thread.lastReadAt!) < 2000;
+  const effectiveUpdatedAt = isOnlyRead ? 0 : (thread.updatedAt || 0);
+  return Math.max(
+    effectiveUpdatedAt,
+    thread.latestAttentionAt ?? 0,
+    thread.experimental_statusChangedAt ?? 0,
+    thread.createdAt ?? 0,
+  );
+}
+
 export function byActivity<T extends GroupableThread>(a: ThreadNode<T>, b: ThreadNode<T>) {
-  return (b.activityAt ?? b.thread.updatedAt) - (a.activityAt ?? a.thread.updatedAt)
+  return (b.activityAt ?? threadActivityAt(b.thread)) - (a.activityAt ?? threadActivityAt(a.thread))
     || a.thread.id.localeCompare(b.thread.id);
 }
 
@@ -74,7 +87,7 @@ export function groupThreads<T extends GroupableThread>(
   const sort = (nodes: ThreadNode<T>[]) => {
     for (const node of nodes) {
       sort(node.children);
-      node.activityAt = Math.max(node.thread.updatedAt, node.thread.latestAttentionAt ?? 0, node.children[0]?.activityAt ?? 0);
+      node.activityAt = Math.max(threadActivityAt(node.thread), node.children[0]?.activityAt ?? 0);
     }
     nodes.sort(byActivity);
   };

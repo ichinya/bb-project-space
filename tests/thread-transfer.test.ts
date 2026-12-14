@@ -129,6 +129,7 @@ test('a moved child is displayed in its destination without changing its native 
 
 test('transfer supports shared space scope and skips destroyed source environments when copying',async()=>{
   const f=fixture();f.add('root',{environmentId:'gone'});
+  const changedBatches:(readonly string[]|undefined)[]=[];
   const transferWithMissingEnv=makeThreadTransfer({
     threads:{
       async get({threadId}:{threadId:string}){return f.rows.get(threadId)!;},
@@ -138,10 +139,11 @@ test('transfer supports shared space scope and skips destroyed source environmen
       async fork(args:ForkArgs){f.forks.push(args);return {...f.rows.get('root')!,id:'copy-1',sourceThreadId:args.sourceThreadId};},
     },
     environments:{async get(){throw new Error('Environment gone');}},
-  } as unknown as Pick<PluginBbSdk,'threads'|'environments'>,()=>[space],async()=>projects,()=>{});
+  } as unknown as Pick<PluginBbSdk,'threads'|'environments'>,()=>[space],async()=>projects,ids=>{changedBatches.push(ids);});
   await transferWithMissingEnv({threadIds:['root'],spaceId:space.id,mode:'move',scope:'space'});
   assert.deepEqual(readThreadBinding(f.metadata.get('root')),{spaceId:space.id,scope:'space'});
   await transferWithMissingEnv({threadIds:['root'],spaceId:space.id,mode:'copy',scope:'space'});
   assert.equal(f.forks[0]!.environment,undefined);
   assert.equal(f.forks[0]!.pluginMetadata!.threadScope,'space');
+  assert.deepEqual(changedBatches,[['root'],['copy-1']]);
 });

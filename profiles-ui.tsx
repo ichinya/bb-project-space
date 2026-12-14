@@ -2,7 +2,7 @@ import {useEffect,useCallback,useState} from 'react';
 import type {rpcContract} from './server.ts';
 import { useRpc,useRealtime,experimental_ProviderModelPicker as ModelPicker, experimental_useProviders as useProviders } from '@get-bb/plugin-sdk/app';
 import type { Space,Project } from './model.ts';
-import { presets, type Profile,type Preferences,type Level } from './profiles.ts';
+import { presets, type Profile,type Preferences,type Level,type PermissionMode } from './profiles.ts';
 import { SettingsSection } from './settings-section.tsx';
 
 type Host={id:string;name:string};
@@ -46,6 +46,11 @@ export function ProfileSettings({space,projects,hosts,onChange}:Props) {
       <label>Среда<select value={current.environment??''} onChange={e=>update({environment:e.target.value as Profile['environment']||undefined})}>
         <option value="">{current.hostId?'Папка на устройстве':'Выбор в BB'}</option>
         <option value="project-checkout">Папка проекта</option><option value="git-worktree">Новый worktree</option></select></label>
+      <label>Права доступа<select value={current.permissionMode??''} onChange={e=>update({permissionMode:(e.target.value||undefined) as PermissionMode|undefined})}>
+        <option value="">Выбор в BB</option>
+        <option value="accept-edits">Подтверждать правки (accept-edits)</option>
+        <option value="auto">Авто (auto)</option>
+        <option value="full">Полный доступ (full)</option></select></label>
       <div className="ps-actions">
         <span className="ps-muted">{current.model?'Модель':'Модель из BB'}</span>
         <ModelPicker value={current.model??{providerId:providers[0]?.id??'',model:'',reasoningLevel:''}}

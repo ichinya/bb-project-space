@@ -26,6 +26,11 @@ export const rpcContract=defineRpcContract({
   repowise_status:{input:z.object({id:z.string().uuid(),hostId:z.string().min(1)}),output:repowiseStatus},
   repowise_sync:{input:z.object({id:z.string().uuid(),hostId:z.string().min(1),revision:z.number().int()}),output:z.object({started:z.boolean()})},
   thread_indexes:{input:z.object({threadId:z.string().min(1)}),output:repowiseStatus},
+  thread_context:{input:z.object({threadId:z.string().min(1)}),output:z.object({
+    spaceId:z.string(),spaceName:z.string(),projectId:z.string(),projectName:z.string(),
+    scope:z.enum(['space','project']),contextGroup:z.string(),
+    hostName:z.string().nullable(),branchName:z.string().nullable(),path:z.string().nullable(),
+  }).nullable()},
   notification_status:{input:z.null(),output:z.object({running:z.boolean(),error:z.string()})},
   notification_retry:{input:z.null(),output:z.null()},
   thread_transfer:{input:transferInput,output:transferResult},
@@ -70,7 +75,7 @@ export default async function plugin(bb:BbPluginApi){
   notifications.schedule();
   bb.events.on('thread.deleted',({thread})=>{notifications.forget(thread.id);});
   bb.events.on('thread.unarchived',({thread})=>notifications.schedule(thread.id));
-  const transfer=makeThreadTransfer(bb.sdk,read,projects,()=>{bb.realtime.publish('thread-bindings-changed',{});notifications.schedule();});
+  const transfer=makeThreadTransfer(bb.sdk,read,projects,ids=>{bb.realtime.publish('thread-bindings-changed',{});if(ids?.length)notifications.schedule(ids);else notifications.schedule();});
   const inheritThread=makeThreadInheritance(bb.sdk,read,()=>bb.realtime.publish('thread-bindings-changed',{}),projects);
   bb.events.on('thread.created',async({thread})=>{
     if(thread.sourceThreadId||thread.parentThreadId)await inheritThread(thread.id).catch(cause=>bb.log.debug('Thread inheritance skipped: '+String(cause)));
@@ -149,6 +154,26 @@ export default async function plugin(bb:BbPluginApi){
       const env=await bb.sdk.environments.get({environmentId:thread.environmentId});
       if(!env.path)throw new Error('Нет рабочей папки.');
       return repowiseState(await repowiseInput(space.id,env.hostId,thread.projectId,env),env.hostId);
+    },
+    thread_context:async({threadId}:{threadId:string})=>{
+      const binding=readThreadBinding(await bb.sdk.threads.getPluginMetadata({threadId}));
+      if(!binding?.spaceId)return null;
+      const space=read().find(s=>s.id===binding.spaceId);
+      if(!space)return null;
+      const thread=await bb.sdk.threads.get({threadId});
+      if(!space.projectIds.includes(thread.projectId))return null;
+      const project=await bb.sdk.projects.get({projectId:thread.projectId}).catch(()=>null);
+      let hostName:string|null=null,branchName:string|null=null,envPath:string|null=null;
+      if(thread.environmentId){
+        const env=await bb.sdk.environments.get({environmentId:thread.environmentId}).catch(()=>null);
+        if(env){
+          branchName=env.branchName??null;envPath=env.path??null;
+          const hosts=await bb.sdk.hosts.list().catch(()=>[]);
+          hostName=hosts.find(h=>h.id===env.hostId)?.name??null;
+        }
+      }
+      return {spaceId:space.id,spaceName:space.name,projectId:thread.projectId,projectName:project?.name??thread.projectId,
+        scope:binding.scope,contextGroup:space.contextGroup,hostName,branchName,path:envPath};
     },
     notification_status:async()=>notifications.status(),
     notification_retry:async()=>{notifications.schedule();return null;},

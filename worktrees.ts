@@ -17,11 +17,12 @@ export async function workingFolders(sdk:Pick<PluginBrowserBbSdk,'projects'>,pro
   return {source,folders};
 }
 
-export function relatedProjects(primary:string,projects:Project[],hostId:string,registered:readonly {path:string}[]){
-  const paths=new Map(registered.map(f=>[pathKey(f.path),f.path]));
+export function relatedProjects(primary:string,projects:Project[],hostId:string,registered:readonly {id?:string;path:string}[]){
+  const byPath=new Map(registered.map(f=>[pathKey(f.path),f]));
   return projects.filter(p=>p.id!==primary).map(p=>{
     const path=p.sources.find(s=>s.hostId===hostId)?.path;
-    return {id:p.id,name:p.name,path,registered:path?paths.get(pathKey(path)):undefined};
+    const match=path?byPath.get(pathKey(path)):undefined;
+    return {id:p.id,name:p.name,path,registered:match?.path,folderId:match?.id};
   });
 }
 

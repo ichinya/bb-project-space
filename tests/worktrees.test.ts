@@ -27,10 +27,11 @@ test('reject missing, inconsistent, duplicate and cross-machine replacements',()
   assert.throws(()=>contextRoots(space,projects,'linux','api',{...env,additionalPaths:[...env.additionalPaths,{path:'/conflict',replaces:'/web/'}]}),/Некорректная/);
 });
 test('only registered folders on the selected machine are selectable, including Windows path variants',()=>{
-  const peers=relatedProjects('api',projects,'linux',[{path:'/web'}]);
-  assert.equal(peers[0]!.registered,'/web');assert.equal(peers[1]!.path,undefined);
+  const peers=relatedProjects('api',projects,'linux',[{id:'wf-web',path:'/web'}]);
+  assert.equal(peers[0]!.registered,'/web');assert.equal(peers[0]!.folderId,'wf-web');assert.equal(peers[1]!.path,undefined);
   const winProjects=[{id:'p',name:'Web',sources:[{hostId:'w',path:'D:\\Web'}]}];
-  assert.equal(relatedProjects('api',winProjects,'w',[{path:'d:/WEB/'}])[0]!.registered,'d:/WEB/');
+  assert.equal(relatedProjects('api',winProjects,'w',[{id:'wf-win',path:'d:/WEB/'}])[0]!.registered,'d:/WEB/');
+  assert.equal(relatedProjects('api',winProjects,'w',[{id:'wf-win',path:'d:/WEB/'}])[0]!.folderId,'wf-win');
   const win={path:'D:\\task\\api',hostId:'w',additionalPaths:[{path:'D:\\task\\web',replaces:'d:/WEB/'}]};
   const winSpace={...space,projectIds:['api','p'],folders:[]};
   const roots=contextRoots(winSpace,[projects[0]!,...winProjects],'w','api',win);

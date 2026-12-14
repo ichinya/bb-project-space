@@ -3,9 +3,12 @@ import type {NewThreadRequest} from '@get-bb/plugin-sdk/app';
 import type {Space} from './model.ts';
 
 const id=z.string().min(1).max(200);
+export const permissionModeSchema=z.enum(['accept-edits','auto','full']);
+export type PermissionMode=z.infer<typeof permissionModeSchema>;
 const profileSchema=z.object({
   id:z.string().uuid(),name:z.string().trim().min(1).max(80),
   hostId:id.optional(), environment:z.enum(['git-worktree','project-checkout']).optional(),
+  permissionMode:permissionModeSchema.optional(),
   model:z.object({providerId:id,model:id,reasoningLevel:z.string().max(80),serviceTier:id.optional()}).optional(),
   prompt:z.string().max(4000).optional(),
 });
@@ -42,6 +45,7 @@ export function profileSeeds(profile?:Profile,hostOverride?:string) {
   return {
     defaultModel:profile?.model?.model,defaultProviderId:profile?.model?.providerId,
     defaultReasoningLevel:profile?.model?.reasoningLevel,defaultServiceTier:profile?.model?.serviceTier,
+    ...(profile?.permissionMode?{defaultPermissionMode:profile.permissionMode}:{}),
     defaultEnvironment:environment, initialPrompt:profile?.prompt||undefined,
   };
 }

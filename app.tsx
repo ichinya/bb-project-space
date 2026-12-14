@@ -7,6 +7,8 @@ import { SpaceThreadSidebar, ThreadRows, useGroupedThreads } from './thread-ui';
 import './style.css';
 import { WorkspaceSettings } from './workspace-ui.tsx';
 import { AddFolderProject } from './add-folder-project.tsx';
+import { FolderBrowser } from './folder-browser.tsx';
+import { AttentionBellIcon, AttentionFooterCounter, AttentionFooterTray } from './attention-ui.tsx';
 import {ContextHeader} from './context-ui.tsx';
 import {ProfileSettings,NotificationStatus} from './profiles-ui.tsx';
 import {SpaceComposer} from './worktrees-ui.tsx';
@@ -26,7 +28,7 @@ function SpacesPage({subPath}:PluginNavPanelProps){
   const rpc=useRpc<typeof rpcContract>(),sdk=useSdk(),navigate=useBbNavigate();
   const [data,setData]=useState<Catalog|null>(null),[selected,setSelected]=useState<string|null>(null),[draft,setDraft]=useState<Space|null>(null);
   const [editing,setEditing]=useState(false),[editRevision,setEditRevision]=useState(0),[launch,setLaunch]=useState(false),[primary,setPrimary]=useState('');
-  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[folderPath,setFolderPath]=useState(''),[folderHost,setFolderHost]=useState('');
+  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[folderPath,setFolderPath]=useState(''),[folderHost,setFolderHost]=useState(''),[browsingFolder,setBrowsingFolder]=useState(false);
   const [launchScope,setLaunchScope]=useState<ThreadScope>('space'),[showArchived,setShowArchived]=useState(false);
   const [profileId,setProfileId]=useState<string|null>(null);
   const [composerRequest,setComposerRequest]=useState(0);
@@ -107,7 +109,8 @@ function SpacesPage({subPath}:PluginNavPanelProps){
     <SettingsSection title="Дополнительные папки" summary={draft.folders.length?'Папок: '+draft.folders.length:'Не добавлены'}>
       <p className="ps-muted">Справочные пути на выбранном устройстве. Доступ агента определяется разрешениями BB.</p>
       <div className="ps-settings-list">{draft.folders.map((f,i)=><div className="ps-folder" key={`${f.hostId}:${f.path}:${i}`}><span className="ps-badge ps-host-badge">{hostName(f.hostId)}</span><code>{f.path}</code><button type="button" aria-label={'Убрать '+f.path} onClick={()=>setDraft({...draft,folders:draft.folders.filter((_,n)=>i!==n)})}>Убрать</button></div>)}</div>
-      <div className="ps-folder"><select aria-label="Устройство папки" value={folderHost||hosts[0]?.id||''} onChange={e=>setFolderHost(e.target.value)}>{hosts.map(h=><option key={h.id} value={h.id}>{h.name}</option>)}</select><input aria-label="Путь дополнительной папки" placeholder="Путь к папке" value={folderPath} onChange={e=>setFolderPath(e.target.value)}/><button type="button" disabled={!folderPath.trim()} onClick={()=>{setDraft({...draft,folders:[...draft.folders,{hostId:folderHost||hosts[0]?.id||'',path:folderPath.trim()}]});setFolderPath('');}}>Добавить</button></div>
+      <div className="ps-folder"><select aria-label="Устройство папки" value={folderHost||hosts[0]?.id||''} onChange={e=>{setFolderHost(e.target.value);setBrowsingFolder(false);}}>{hosts.map(h=><option key={h.id} value={h.id}>{h.name}</option>)}</select><input aria-label="Путь дополнительной папки" placeholder="Путь к папке" value={folderPath} onChange={e=>setFolderPath(e.target.value)}/><button type="button" disabled={!(folderHost||hosts[0]?.id)} onClick={()=>setBrowsingFolder(v=>!v)}>{browsingFolder?'Скрыть выбор':'Выбрать папку…'}</button><button type="button" disabled={!folderPath.trim()} onClick={()=>{setDraft({...draft,folders:[...draft.folders,{hostId:folderHost||hosts[0]?.id||'',path:folderPath.trim()}]});setFolderPath('');setBrowsingFolder(false);}}>Добавить</button></div>
+      {browsingFolder&&(folderHost||hosts[0]?.id)&&<FolderBrowser hostId={folderHost||hosts[0]!.id} initialPath={folderPath||undefined} onPick={picked=>{setFolderPath(picked);setBrowsingFolder(false);}} onCancel={()=>setBrowsingFolder(false)}/>}
     </SettingsSection>
     <SettingsSection title="Общий контекст" summary={(draft.instructions?'Инструкции добавлены':'Без инструкций')+' · группа: '+(draft.contextGroup||'не задана')}>
       <label>Общие инструкции<textarea rows={5} maxLength={12000} value={draft.instructions} onChange={e=>setDraft({...draft,instructions:e.target.value})} placeholder="Связи проектов, общие соглашения, порядок проверок"/></label>
@@ -139,6 +142,17 @@ export default definePluginApp(app=>{
   app.slots.messageDirective({id:'browser-complete',component:BrowserComplete});
   registerThreadTransferActions(app);
   app.slots.experimental_threadHeaderRow?.({id:"context",component:ContextHeader});
+  if(typeof app.experimental_sidebarFooter?.register==='function'){
+    let bellIcon='BellDot';
+    if(typeof app.experimental_icons?.register==='function'&&typeof app.slots.experimental_appOverlay==='function'){
+      bellIcon='project-spaces/Bell';
+      app.experimental_icons.register({name:bellIcon,component:AttentionBellIcon});
+      app.slots.experimental_appOverlay({id:'attention-counter',component:AttentionFooterCounter});
+    }
+    app.experimental_sidebarFooter.register({
+      kind:'disclosure',id:'attention',label:'Требуют внимания',icon:bellIcon,component:AttentionFooterTray,
+    });
+  }
   app.slots.navPanel({id:'spaces',title:'Project Spaces',icon:'Folder',path:'spaces',component:SpacesPage});
   app.slots.experimental_threadList({id:'spaces',title:'Project Spaces',description:'Пространства → общие треды и проекты → треды проектов',component:SpaceThreadSidebar});
 });

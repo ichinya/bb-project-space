@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { PluginSidebarThread } from '@get-bb/plugin-sdk/app';
-import { groupThreads } from '../threads.ts';
-import { attentionItems, quietProject, visibleRoots, attentionCount } from '../sidebar.ts';
+import { groupThreads, threadActivityAt } from '../threads.ts';
+import { attentionItems, canDropThreads, formatRelativeTime, quietProject, unreadToMarkRead, visibleRoots, attentionCount } from '../sidebar.ts';
+import type { Space } from '../model.ts';
 
 function thread(id:string,patch:Partial<PluginSidebarThread>={}):PluginSidebarThread {
   return {id,displayTitle:id,projectId:'api',updatedAt:1,latestAttentionAt:0,
@@ -46,4 +47,52 @@ test('machine grouping uses actual hosts and keeps hostless children and duplica
   const groups=machineGroups([thread('p',{host:{id:'mac',name:'Build',experimental_icon:'Monitor'}}),thread('q',{host:{id:'linux',name:'Build',experimental_icon:'Monitor'}}),thread('r',{parentThreadId:'p',host:null})]);
   assert.equal(groups.length,3);
   assert.deepEqual(groups.find(g=>!g.id)?.threads.map(t=>t.id),['r']);
+  assert.equal(groups.find(g=>g.id==='mac')?.icon,'Monitor');
+});
+
+test('reading a thread does not bump activity order or revive a quiet project',()=>{
+  const now=30*86400000;
+  const oldRead=thread('old',{createdAt:1000,updatedAt:now,lastReadAt:now-500,latestAttentionAt:0,experimental_statusChangedAt:1000});
+  const recent=thread('recent',{createdAt:2000,updatedAt:now-10000,lastReadAt:null,latestAttentionAt:now-10000});
+  assert.equal(threadActivityAt(oldRead),1000);
+  const sorted=groupThreads([oldRead,recent],[],{}).loose;
+  assert.deepEqual(sorted.map(n=>n.thread.id),['recent','old']);
+  assert.ok(quietProject([{thread:oldRead,children:[]}],null,tones,now));
+  const statusMoved=thread('moved',{createdAt:1000,updatedAt:now,lastReadAt:now,experimental_statusChangedAt:now-1000});
+  assert.equal(threadActivityAt(statusMoved),now-1000);
+  assert.ok(!quietProject([{thread:statusMoved,children:[]}],null,tones,now));
+});
+
+test('unreadToMarkRead skips pending interactions, archived and hidden threads',()=>{
+  const nodes=[
+    {thread:thread('a',{isUnread:true}),children:[
+      {thread:thread('q',{isUnread:true,hasPendingInteraction:true}),children:[]},
+      {thread:thread('arch',{isUnread:true,isArchived:true}),children:[]},
+      {thread:thread('child',{isUnread:true}),children:[]},
+    ]},
+    {thread:thread('read',{isUnread:false}),children:[]},
+  ];
+  assert.deepEqual(unreadToMarkRead(nodes).map(t=>t.id),['a','child']);
+});
+
+test('canDropThreads validates spaces, projects and outside drop targets',()=>{
+  const s1:Space={id:'5d8b342e-3fbd-4c77-9564-725c77466c97',name:'Core',projectIds:['api','web'],primaryProjectId:'api',folders:[],instructions:'',contextGroup:''};
+  const apiThread=thread('t1',{projectId:'api'});
+  const webThread=thread('t2',{projectId:'web'});
+  const otherThread=thread('t3',{projectId:'ops'});
+  assert.equal(canDropThreads([],{kind:'outside',label:'Вне пространств'},[s1]),false);
+  assert.equal(canDropThreads([apiThread,otherThread],{kind:'outside',label:'Вне пространств'},[s1]),true);
+  assert.equal(canDropThreads([apiThread,webThread],{kind:'space',spaceId:s1.id,scope:'space',label:'Core'},[s1]),true);
+  assert.equal(canDropThreads([apiThread,otherThread],{kind:'space',spaceId:s1.id,scope:'space',label:'Core'},[s1]),false);
+  assert.equal(canDropThreads([apiThread],{kind:'space',spaceId:s1.id,projectId:'api',scope:'project',label:'api'},[s1]),true);
+  assert.equal(canDropThreads([apiThread,webThread],{kind:'space',spaceId:s1.id,projectId:'api',scope:'project',label:'api'},[s1]),false);
+});
+
+test('formatRelativeTime produces concise Russian intervals',()=>{
+  const now=10_000_000_000;
+  assert.equal(formatRelativeTime(0,now),'');
+  assert.equal(formatRelativeTime(now-20_000,now),'сейчас');
+  assert.equal(formatRelativeTime(now-5*60_000,now),'5 мин');
+  assert.equal(formatRelativeTime(now-3*3600_000,now),'3 ч');
+  assert.equal(formatRelativeTime(now-4*86400_000,now),'4 дн');
 });

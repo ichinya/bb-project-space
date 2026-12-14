@@ -18,14 +18,14 @@ type Thread=Awaited<ReturnType<PluginBbSdk['threads']['get']>>;
 type Metadata=Awaited<ReturnType<PluginBbSdk['threads']['getPluginMetadata']>>;
 
 /** Moves patch metadata; native forks copy history without exporting it or sending a prompt. */
-export function makeThreadTransfer(sdk:Pick<PluginBbSdk,'threads'|'environments'>,getSpaces:()=>Space[],getProjects:()=>Promise<Project[]>,changed:()=>void) {
+export function makeThreadTransfer(sdk:Pick<PluginBbSdk,'threads'|'environments'>,getSpaces:()=>Space[],getProjects:()=>Promise<Project[]>,changed:(threadIds?:readonly string[])=>void) {
   const busy=new Set<string>();
   return async(raw:TransferInput):Promise<TransferResult>=>{
     const input=transferInput.parse(raw),rootIds=[...new Set(input.threadIds)];
     const space=input.spaceId===null?null:getSpaces().find(value=>value.id===input.spaceId);
     if(input.spaceId!==null&&!space)throw new Error('Пространство больше не существует. Обновите список.');
     const ids=new Set(rootIds);
-    const locked=new Set<string>();let attempted=false;
+    const locked=new Set<string>();let attempted=false;const changedIds:string[]=[];
     const lock=(values:Iterable<string>)=>{
       const next=[...values];
       if(next.some(id=>busy.has(id)&&!locked.has(id)))throw new Error('Эти треды уже переносятся или копируются. Дождитесь завершения.');
@@ -67,6 +67,7 @@ export function makeThreadTransfer(sdk:Pick<PluginBbSdk,'threads'|'environments'
           attempted=true;
           if(input.mode==='move'){
             await sdk.threads.updatePluginMetadata({threadId:thread.id,set,remove});
+            changedIds.push(thread.id);
             results.push({sourceThreadId:thread.id,threadId:thread.id});
           }else{
             const source=await sdk.threads.getPluginMetadata({threadId:thread.id});
@@ -74,6 +75,7 @@ export function makeThreadTransfer(sdk:Pick<PluginBbSdk,'threads'|'environments'
             const copied=await sdk.threads.fork({sourceThreadId:thread.id,title:`${thread.title??thread.titleFallback??'Тред'} (копия)`,visibility:'visible',
               ...(thread.environmentId&&reusableEnvironment?{environment:{type:'reuse' as const,environmentId:thread.environmentId}}:{}),
               pluginMetadata:metadata});
+            changedIds.push(copied.id);
             results.push({sourceThreadId:thread.id,threadId:copied.id});
           }
         }catch(error){results.push({sourceThreadId:thread.id,error:error instanceof Error?error.message:String(error)});}
@@ -85,6 +87,6 @@ export function makeThreadTransfer(sdk:Pick<PluginBbSdk,'threads'|'environments'
       const failures=results.filter(r=>family.has(r.sourceThreadId)&&r.error);
       return failures.length?{sourceThreadId:id,error:failures.map(r=>`${r.sourceThreadId}: ${r.error}`).join('\n')}:{sourceThreadId:id,threadId:id};
     })};
-    }finally{for(const id of locked)busy.delete(id);if(attempted)changed();}
+    }finally{for(const id of locked)busy.delete(id);if(attempted)changed(changedIds);}
   };
 }

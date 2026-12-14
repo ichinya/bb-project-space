@@ -67,3 +67,87 @@ test('change managed notifications on transfer and restore only owned levels on 
     assert.deepEqual(levels,{a:'inherit',b:'all',c:'all',outside:'inherit'});
   }finally{await harness.lifecycle.dispose();}
 });
+
+test('profile permissionMode seeds defaultPermissionMode only when set',()=>{
+  const withPerm=spaceSchema.parse({id:second.id,name:'Team',projectIds:['api'],primaryProjectId:'api',
+    folders:[],contextGroup:'',instructions:'',preferences:{profiles:[{...first,permissionMode:'accept-edits'}],
+      defaults:{profileId:first.id},projects:{}}});
+  const seeds=profileSeeds(defaultProfile(withPerm,'api'));
+  assert.equal(seeds.defaultPermissionMode,'accept-edits');
+});
+
+test('notificationSync skips archived threads on full scan, supports targeted IDs and defers same-space children to parent',async()=>{
+  const {bb,harness}=createFakePluginHost({pluginId:'project-spaces'});
+  const listCalls:unknown[]=[];
+  const levels:Record<string,string>={parent:'inherit',child:'inherit',moved:'inherit'};
+  const allRows=[
+    {id:'parent',projectId:'api',parentThreadId:null},
+    {id:'child',projectId:'api',parentThreadId:'parent'},
+    {id:'moved',projectId:'web',parentThreadId:null},
+  ];
+  const api={...bb,sdk:{threads:{
+    list:async(args:{archived?:boolean;threadIds?:string[]})=>{
+      listCalls.push(args);
+      if(args.threadIds)return allRows.filter(r=>args.threadIds!.includes(r.id));
+      return args.archived?[]:allRows;
+    },
+    experimental_listPluginMetadata:async({threadIds}:{threadIds:string[]})=>({
+      threads:threadIds.map(id=>({threadId:id,metadata:{spaceId:space.id}})),
+    }),
+  },plugins:{callRpc:async({method,input}:{method:string;input:{threadId:string;level:string}})=>{
+    if(method==='threadNotifications.list')return {threads:Object.fromEntries(Object.entries(levels).map(([id,own])=>[id,{own}]))};
+    levels[input.threadId]=input.level;
+    return {own:input.level};
+  }}}} as unknown as BbPluginApi;
+  try{
+    const sync=notificationSync(api,()=>[space],new AbortController().signal);
+    sync.schedule();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.ok(listCalls.every(c=>(c as {archived?:boolean}).archived!==true));
+    assert.equal(levels.parent,'muted');
+    assert.equal(levels.child,'inherit');
+    assert.equal(levels.moved,'input-only');
+    listCalls.length=0;
+    sync.schedule(['moved']);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(listCalls.map(c=>(c as {threadIds?:string[]}).threadIds),[['moved']]);
+  }finally{await harness.lifecycle.dispose();}
+});
+
+import plugin from '../server.ts';
+
+test('thread_context resolves bound archived threads without calling full catalog and returns null for unbound threads',async()=>{
+  const metadataById:Record<string,Record<string,string>>={
+    thr_arch:{spaceId:space.id,threadScope:'space'},
+    thr_loose:{},
+  };
+  let listCalls=0;
+  const {bb,harness}=createFakePluginHost({pluginId:'project-spaces',sdk:{
+    projects:{
+      list:async()=>{listCalls++;return [
+        {id:'api',name:'API',gitRemoteUrl:null,sources:[{id:'s1',type:'local_path',hostId:'linux',path:'/api'}]},
+        {id:'web',name:'Web',gitRemoteUrl:null,sources:[{id:'s2',type:'local_path',hostId:'linux',path:'/web'}]},
+      ] as never;},
+      get:async({projectId})=>({id:projectId,name:projectId==='api'?'API':'Web',gitRemoteUrl:null,sources:[]} as never),
+    },
+    hosts:{list:async()=>[{id:'linux',name:'Linux Box'}] as never},
+    threads:{
+      get:async({threadId})=>({id:threadId,projectId:'api',environmentId:'env1',archivedAt:12345} as never),
+      getPluginMetadata:async({threadId})=>metadataById[threadId]??{},
+    },
+    environments:{get:async()=>({id:'env1',hostId:'linux',path:'/api',branchName:'feat/x'} as never)},
+  }});
+  try{
+    await plugin(bb);
+    await harness.behavior.callRpc('save',{space:{...space,preferences:undefined},revision:0});
+    const before=listCalls;
+    const ctx=await harness.behavior.callRpc('thread_context',{threadId:'thr_arch'}) as Record<string,unknown>;
+    assert.equal(listCalls,before);
+    assert.deepEqual(ctx,{
+      spaceId:space.id,spaceName:'Team',projectId:'api',projectName:'API',
+      scope:'space',contextGroup:'',hostName:'Linux Box',branchName:'feat/x',path:'/api',
+    });
+    const none=await harness.behavior.callRpc('thread_context',{threadId:'thr_loose'});
+    assert.equal(none,null);
+  }finally{await harness.lifecycle.dispose();}
+});

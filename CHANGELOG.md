@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.1
+
+- Ignore read-only `updatedAt` touches (`lastReadAt`) when sorting active families and detecting quiet projects, and keep projects visible in newly created empty spaces.
+- Replace HTML5 row drag with pointer-based drag-and-drop (preserving BB native split/mention drag outside the sidebar), add a drop zone for moving threads outside spaces, wire native bulk context actions (`experimental_bulkThreads`, `experimental_bulkItem`, copy/insert `@thread:ID`), inline thread renaming, group mark-all-read, split mini-maps, muted badges and device icons.
+- Serve `ContextHeader` through a lightweight `thread_context` RPC so archived threads keep their header without loading the full catalog, and add a sidebar footer attention disclosure with live badge counter, `<ThreadTitle>` and relative timestamps.
+- Optimize notification sync to scan active threads only, accept targeted thread IDs on transfer, and leave same-space child threads on BB's native parent inheritance.
+- Add `permissionMode` to launch profiles, confirmation-gated working folder disconnect (`experimental_folders.remove`) in multi-worktree setup, and `FolderBrowser` for extra space folders.
+
 ## 0.6.0
 
 - Select additional repository worktrees at launch. Require confirmation for persistent working folder registration and recheck paths on submit.

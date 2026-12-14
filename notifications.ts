@@ -16,6 +16,14 @@ export function notificationChange(own:Level,managed:Level|undefined,wanted:Leve
   return wanted;
 }
 
+function isPushUnavailable(cause:unknown):boolean{
+  if(!cause||typeof cause!=='object')return false;
+  const status=(cause as {status?:unknown}).status;
+  if(status===404||status===503)return true;
+  const message=cause instanceof Error?cause.message:typeof (cause as {message?:unknown}).message==='string'?(cause as {message:string}).message:'';
+  return /not found|not running|disabled|unavailable|no plugin|unknown plugin|not installed/i.test(message);
+}
+
 export function notificationSync(bb:BbPluginApi,read:()=>Space[],signal:AbortSignal){
   const db=bb.storage.database();
   db.exec('CREATE TABLE IF NOT EXISTS notification_rules (id TEXT PRIMARY KEY, applied TEXT NOT NULL)');
@@ -27,20 +35,30 @@ export function notificationSync(bb:BbPluginApi,read:()=>Space[],signal:AbortSig
   const enabled=()=>!!db.prepare('SELECT 1 FROM notification_rules LIMIT 1').get()||
     read().some(s=>s.projectIds.some(id=>notificationLevel(s,id)!=='inherit'));
 
-  async function apply(threads:readonly {id:string;projectId:string}[]){
+  async function apply(threads:readonly {id:string;projectId:string;parentThreadId?:string|null}[]){
     if(signal.aborted||!threads.length)return;
     const threadIds=threads.map(t=>t.id);
-    const metadata=await bb.sdk.threads.experimental_listPluginMetadata({threadIds});
-    const bindings=new Map(metadata.threads.map(t=>[t.threadId,readThreadBinding(t.metadata)]));
+    const parentIds=[...new Set(threads.flatMap(t=>t.parentThreadId&&!threadIds.includes(t.parentThreadId)?[t.parentThreadId]:[]))];
+    const lookupIds=[...threadIds,...parentIds];
+    const bindings=new Map<string,ReturnType<typeof readThreadBinding>>();
+    for(let offset=0;offset<lookupIds.length;offset+=200){
+      const metadata=await bb.sdk.threads.experimental_listPluginMetadata({threadIds:lookupIds.slice(offset,offset+200)});
+      for(const row of metadata.threads)bindings.set(row.threadId,readThreadBinding(row.metadata));
+    }
     const spaces=read();
     const changes=threads.flatMap(t=>{
-      const space=spaces.find(s=>s.id===bindings.get(t.id)?.spaceId&&s.projectIds.includes(t.projectId));
+      const ownBinding=bindings.get(t.id);
+      const parentBinding=t.parentThreadId?bindings.get(t.parentThreadId):null;
+      // Children in the same space inherit parent rules natively through BB's ancestorCap.
+      const sameSpaceChild=!!ownBinding?.spaceId&&parentBinding?.spaceId===ownBinding.spaceId;
+      const space=!sameSpaceChild?spaces.find(s=>s.id===ownBinding?.spaceId&&s.projectIds.includes(t.projectId)):undefined;
       const wanted=space?notificationLevel(space,t.projectId):'inherit';
       const last=(previous.get(t.id) as {applied:string}|undefined)?.applied;
       if(last==='manual'||(!last&&wanted==='inherit'))return [];
       return [{id:t.id,wanted,last:levelSchema.optional().parse(last)}];
     });
     if(!changes.length)return;
+    if(typeof bb.sdk.plugins?.callRpc!=='function')return;
     const result=await bb.sdk.plugins.callRpc({pluginId,method:'threadNotifications.list',
       input:{threadIds:changes.map(c=>c.id)},outputSchema:list,signal});
     for(const {id,last,wanted} of changes){
@@ -62,12 +80,11 @@ export function notificationSync(bb:BbPluginApi,read:()=>Space[],signal:AbortSig
       while(!signal.aborted&&(full||queued.size)){
         if(full){
           full=false;queued.clear();
-          for(const archived of [false,true]){
-            for(let offset=0;!signal.aborted;offset+=100){
-              const page=await bb.sdk.threads.list({archived,offset,limit:100,signal});
-              await apply(page);
-              if(page.length<100)break;
-            }
+          // Scan only active threads; unarchived threads sync on demand via thread.unarchived.
+          for(let offset=0;!signal.aborted;offset+=100){
+            const page=await bb.sdk.threads.list({archived:false,offset,limit:100,signal});
+            await apply(page);
+            if(page.length<100)break;
           }
         }else{
           const ids=[...queued].slice(0,100);
@@ -77,16 +94,18 @@ export function notificationSync(bb:BbPluginApi,read:()=>Space[],signal:AbortSig
         error='';
       }
     }catch(cause){
-      error='Не удалось синхронизировать уведомления. Проверьте плагин Push notifications и повторите.';
+      error=isPushUnavailable(cause)?'Плагин Push notifications отключён или не установлен.':'Не удалось синхронизировать уведомления. Проверьте плагин Push notifications и повторите.';
       bb.log.debug(error+' '+String(cause));
     }finally{
       running=false;
       if(!signal.aborted)bb.realtime.publish('notification-status',{});
     }
   }
-  function schedule(id?:string){
+  function schedule(id?:string|readonly string[]){
     if(signal.aborted||!enabled())return;
-    if(id)queued.add(id);else full=true;
+    if(typeof id==='string')queued.add(id);
+    else if(Array.isArray(id)){for(const item of id)if(item)queued.add(item);}
+    else full=true;
     if(!running)void drain();
   }
   return {schedule,status:()=>({running,error}),forget:(id:string)=>forget.run(id)};
