@@ -34,3 +34,16 @@ test('attention center links to the original source only, independent of title s
   assert.deepEqual(items.map(i=>i.thread.id),['q','err','ok']);
   assert.deepEqual(attentionItems([thread('q',{isHidden:true}),thread('err',{isArchived:true})],tones),[]);
 });
+
+import {selectIds,machineGroups} from '../sidebar.ts';
+test('range follows visible order and individual clicks toggle selection',()=>{
+  const order=['b','a','c','d'];
+  assert.deepEqual(selectIds([],order,'a','d',true),['a','c','d']);
+  assert.deepEqual(selectIds(['a','c'],order,'a','a',false),['c']);
+  assert.deepEqual(selectIds([],order,'c','hidden',true),['c']);
+});
+test('machine grouping uses actual hosts and keeps hostless children and duplicate names distinct',()=>{
+  const groups=machineGroups([thread('p',{host:{id:'mac',name:'Build',experimental_icon:'Monitor'}}),thread('q',{host:{id:'linux',name:'Build',experimental_icon:'Monitor'}}),thread('r',{parentThreadId:'p',host:null})]);
+  assert.equal(groups.length,3);
+  assert.deepEqual(groups.find(g=>!g.id)?.threads.map(t=>t.id),['r']);
+});

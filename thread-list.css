@@ -129,3 +129,16 @@
 .pst-source small { color:var(--muted-foreground); }
 .pst-source:hover,.pst-bell:hover { background:var(--sidebar-accent,var(--accent)); }
 .pst-sidebar button:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
+.pst-views,.pst-selection { display:flex; gap:3px; align-items:center; background:var(--muted); border-radius:7px; padding:3px; margin-bottom:8px; }
+.pst-views button,.pst-selection button { flex:1; border:none; font:inherit; font-size:11px; padding:5px 3px; border-radius:5px; background:transparent; color:var(--muted-foreground); cursor:pointer; }
+.pst-views button[aria-pressed=true],.pst-selection button { background:var(--background); color:var(--foreground); }
+.pst-views button:hover,.pst-selection button:hover { color:var(--foreground); }
+.pst-selection { position:sticky; top:0; z-index:4; flex-wrap:wrap; font-size:12px; }
+.pst-selection strong { flex-basis:100%; padding:3px; }
+.pst-selection button { flex:auto; }
+.pst-selection button:disabled { opacity:.55; cursor:default; }
+.pst-row[data-picked=true] { background:color-mix(in srgb,var(--ring) 17%,transparent); }
+.pst-row input[type=checkbox] { margin:0; width:15px; height:15px; flex:none; }
+.pst-heading[data-drop=true] { outline:2px solid var(--ring); background:var(--accent); }
+.pst-row:has(.pst-location) { height:auto; min-height:44px; }
+.pst-location { display:block; line-height:15px; font-size:11px; color:var(--muted-foreground); overflow:hidden; text-overflow:ellipsis; }

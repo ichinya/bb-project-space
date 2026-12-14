@@ -36,3 +36,22 @@ export function quietProject(nodes: Row[], active: string | null, tones: Tones, 
 export function attentionCount(nodes: Row[], tones: Tones) {
   return flattenThreads(nodes).filter(t => !t.isArchived && tones.get(t.id)).length;
 }
+
+export function selectIds(current:string[], order:string[], id:string, anchor:string|null, range:boolean) {
+  const from=anchor?order.indexOf(anchor):-1, to=order.indexOf(id);
+  if (to<0) return current;
+  if (range) return from<0?[id]:order.slice(Math.min(from,to),Math.max(from,to)+1);
+  return current.includes(id)?current.filter(x=>x!==id):[...current,id];
+}
+
+export function machineGroups(threads:readonly PluginSidebarThread[]) {
+  const groups=new Map<string,{name:string;id:string;threads:PluginSidebarThread[]}>();
+  for (const t of threads) {
+    if(t.isHidden)continue;
+    const id=t.host?.id??'';
+    const group=groups.get(id)??{id,name:t.host?.name??'Без устройства',threads:[]};
+    group.threads.push(t);
+    groups.set(id,group);
+  }
+  return [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name));
+}

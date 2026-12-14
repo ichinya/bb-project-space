@@ -274,3 +274,12 @@ placement. Existing settings remain compatible; automatic AGENTS.md writing is
 opt-in per device. Restart existing agent sessions to load current instructions.
 Git installs tracking `^0.1.x` need an explicit source change to `^0.2.0`; that
 older range does not include the 0.2 release line.
+
+### Sidebar views and selection
+
+Switch between spaces, the 30 most recent families and devices. Use Shift-click
+for a range, Ctrl/Cmd + Shift-click to toggle, or the selection button on touch
+screens. Ctrl/Cmd-click opens a split. Copy thread references or review a move
+or copy together. Drop rows onto a space heading, its common chats or a matching
+project to prefill the transfer dialog. Only confirmation runs the operation.
+Moves include descendants. Copies share the original environment when available.

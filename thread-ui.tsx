@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useContext, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { gitRepository,type Repository } from './repository.ts';
 import { RepositoryIcon } from './repository-icon.tsx';
 import {
@@ -22,11 +22,12 @@ import {
 } from '@get-bb/plugin-sdk/app';
 import type { rpcContract } from './server';
 import type { Space } from './model';
+import { RowContext, useSelection, type DropTarget } from "./selection-ui.tsx";
 import { flattenThreads, groupThreads, type ThreadBinding, type ThreadNode } from './threads.ts';
 import './thread-list.css';
 import { githubPrStatus, githubPullRequestUrl } from './github.ts';
 import { AttentionCenter, useTones } from './attention-ui.tsx';
-import { attentionCount, quietProject, visibleRoots, type Row } from './sidebar.ts';
+import { machineGroups, attentionCount, quietProject, visibleRoots, type Row } from './sidebar.ts';
 import { threadFamilyAttention, type ThreadAttention } from './thread-attention.ts';
 import { ProjectTransferDialog,type ProjectTransferSelection } from './thread-transfer-ui.tsx';
 import { ProjectActions } from './project-actions-ui.tsx';
@@ -82,6 +83,9 @@ function ThreadRow({node,activeThreadId,onNavigate,attention,query}:{query:strin
   const navigate = useBbNavigate(),sdk=useSdk();
   const [expanded,setExpanded] = useState(false);
   const thread = node.thread;
+  const selection=useContext(RowContext);
+  const picked=selection?.ids.includes(thread.id);
+  const location=selection?.location?.(thread);
   const {providers} = useProviders();
   const provider = providers.find(value => value.id === thread.providerId) ?? {id:thread.providerId};
   const draftIds = useSidebarThreadDraftIds();
@@ -96,18 +100,24 @@ function ThreadRow({node,activeThreadId,onNavigate,attention,query}:{query:strin
   const status = resolveStatus({thread,hiddenThreads:hidden,hasUnsubmittedDraft,rowStatus});
   const threadAttention = attention.get(thread.id);
   return <div className="pst-family">
-    <ThreadContextMenu thread={thread}><div data-unread-tone={threadAttention?.tone??undefined} data-attention-source={threadAttention?.fromDescendant?'descendant':undefined} className={'pst-row'+(thread.id===activeThreadId?' pst-active':'')}>
+    <ThreadContextMenu thread={thread}><div data-pst-id={thread.id} data-picked={picked}
+      draggable={!!selection} onDragStart={e=>selection?.startDrag(thread.id,e)} onDragEnd={()=>selection?.endDrag()}
+      data-unread-tone={threadAttention?.tone??undefined} data-attention-source={threadAttention?.fromDescendant?'descendant':undefined} className={'pst-row'+(thread.id===activeThreadId?' pst-active':'')}>
+      {selection?.selecting&&<input type="checkbox" checked={picked} aria-label={'Выбрать '+thread.displayTitle} onChange={()=>selection.select(thread.id,false)}/>}
       <span className="pst-leading">
         <ProviderIcon providerKind="agent" provider={provider} className="pst-provider"/>
         {node.children.length>0&&<button className="pst-expand" title={expanded?'Свернуть дочерние треды':'Развернуть дочерние треды'} aria-label={expanded?'Свернуть дочерние треды':'Развернуть дочерние треды'} aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}><Icon name="ChevronRight" className={expanded?'pst-chevron pst-rotated':'pst-chevron'}/></button>}
       </span>
-      <a href={thread.href} title={thread.displayTitle} data-sidebar-thread-shortcut-target="" data-sidebar-thread-id={thread.id} aria-keyshortcuts={shortcut?.ariaKeyshortcuts} aria-current={thread.id===activeThreadId?'page':undefined} onClick={event=>{
-        if(event.button!==0||event.altKey||event.shiftKey)return;
+      <a draggable={false} href={thread.href} title={thread.displayTitle} data-sidebar-thread-shortcut-target="" data-sidebar-thread-id={thread.id} aria-keyshortcuts={shortcut?.ariaKeyshortcuts} aria-current={thread.id===activeThreadId?'page':undefined} onClick={event=>{
+        if(event.button!==0||event.altKey)return;
+        if(selection&&(event.shiftKey||(selection.selecting&&!event.ctrlKey&&!event.metaKey))){
+          event.preventDefault();selection.select(thread.id,event.shiftKey&&!event.ctrlKey&&!event.metaKey);return;
+        }
         event.preventDefault();
         // Persist acknowledgement even when the target pane is not focused yet.
         if(thread.isUnread)void sdk.threads.markRead({threadId:thread.id}).catch(()=>undefined);
         navigate.toThread(thread.id,{split:event.ctrlKey||event.metaKey});onNavigate?.();
-      }}><span className="pst-thread-title"><ThreadTitle threadId={thread.id}/></span><span className="pst-row-metadata"><ThreadRowMetadata thread={thread}/></span></a>
+      }}><span className="pst-thread-title"><ThreadTitle threadId={thread.id}/></span>{location&&<small className="pst-location">{location}</small>}<span className="pst-row-metadata"><ThreadRowMetadata thread={thread}/></span></a>
       <span className="pst-trailing">
         <PullRequestLink thread={thread}/>
         {shortcut&&<kbd className="pst-shortcut" aria-hidden="true">{shortcut.label}</kbd>}
@@ -140,14 +150,19 @@ export function ThreadRows({nodes,activeThreadId,onNavigate,initialLimit=12,quer
   </div>;
 }
 
-function Group({id,title,count,alerts,reveal,children,open=true,icon,onNew,onSettings,repository,project,onTransfer}:{id:string;title:string;count?:number;alerts?:number;reveal?:string|null;children:ReactNode;open?:boolean;icon?:string;onNew?:()=>void;onSettings?:()=>void;repository?:Repository|null;project?:{id:string;name:string};onTransfer?:()=>void}) {
+function Group({id,target,title,count,alerts,reveal,children,open=true,icon,onNew,onSettings,repository,project,onTransfer}:{id:string;target?:DropTarget;title:string;count?:number;alerts?:number;reveal?:string|null;children:ReactNode;open?:boolean;icon?:string;onNew?:()=>void;onSettings?:()=>void;repository?:Repository|null;project?:{id:string;name:string};onTransfer?:()=>void}) {
   const navigate=useBbNavigate(),pluginId=experimental_usePluginId();
+  const selection=useContext(RowContext);
+  const [over,setOver]=useState(false);
   const storageKey=`${pluginId}.group.${id}`;
   const [expanded,setExpanded] = useState(()=>{try {const value=localStorage.getItem(storageKey)??localStorage.getItem('project-spaces.group.'+id);return value===null?open:value==='open';}catch{return open;}});
   useEffect(()=>{if(reveal)setExpanded(true);},[reveal]);
   const toggle=()=>{setExpanded(prev=>{const next=!prev;try{localStorage.setItem(storageKey,next?'open':'closed');}catch{/* Storage may be unavailable in an embedded client. */}return next;});};
   return <section className={'pst-group'+(icon?' pst-project-group':'')}>
-    <div className="pst-heading">
+    <div className="pst-heading" data-drop={over}
+      onDragOver={e=>{if(target&&selection?.accept(target)){e.preventDefault();e.dataTransfer.dropEffect='move';setOver(true);}}}
+      onDragLeave={()=>setOver(false)}
+      onDrop={e=>{setOver(false);if(target&&selection?.accept(target)){e.preventDefault();selection.drop(target);}}}>
       <button className="pst-group-toggle" onClick={toggle} aria-expanded={expanded} title={title}>
         {icon&&<Icon name={icon} className="pst-group-icon"/>}<span>{title}</span>
         <Icon name="ChevronRight" className={expanded?'pst-chevron pst-rotated':'pst-chevron'}/>
@@ -177,6 +192,17 @@ export function SpaceThreadSidebar(props:PluginThreadListProps) {
   useEffect(()=>sdk.subscribe({event:'project:changed',callback:refresh}),[sdk,refresh]);
   useEffect(()=>sdk.subscribe({event:'realtime:connection',callback:event=>{if(event.reconnected)refresh();}}),[sdk,refresh]);
   const {state,grouped,ready,error,retry,bindings}=useGroupedThreads(spaces,archived,query);
+  type View='spaces'|'recent'|'hosts';
+  const [view,setView]=useState<View>(()=>{
+    try{const saved=localStorage.getItem('project-spaces.view');if(saved==='recent'||saved==='hosts')return saved;}catch{}
+    return 'spaces';
+  });
+  const selection=useSelection(state.threads,spaces,props.activeThreadId,setTransferSelection);
+  const switchView=(mode:View)=>{
+    setView(mode);selection.reset();
+    try{localStorage.setItem('project-spaces.view',mode);}catch{}
+  };
+  const views=(threads:readonly PluginSidebarThread[])=>groupThreads(threads,[],bindings??{},{includeArchived:archived,query,separatePinned:false}).loose;
   const [showQuiet,setShowQuiet]=useState(false);
   const [now,setNow]=useState(Date.now);
   useEffect(()=>{
@@ -205,7 +231,7 @@ export function SpaceThreadSidebar(props:PluginThreadListProps) {
     const meta=state.projects.find(p=>p.id===projectId);
     if((searching&&!threads.length)||(!showQuiet&&quiet(threads)))return null;
     const project=meta&&!meta.isPersonal?{id:projectId,name:meta.name}:undefined;
-    return <Group key={projectId} id={space?space.id+'-'+projectId:'project-'+projectId}
+    return <Group target={space?{spaceId:space.id,scope:'project',projectId}:undefined} key={projectId} id={space?space.id+'-'+projectId:'project-'+projectId}
       title={projectNames.get(projectId)??'Недоступный проект'} {...stats(threads)}
       icon={meta?.isPersonal?undefined:'Folder'} repository={repositories[projectId]} project={project}
       onNew={meta?()=>{if(space)openSpace(space,projectId);else {navigate.toCompose({projectId});props.onNavigate();}}:undefined}
@@ -214,28 +240,39 @@ export function SpaceThreadSidebar(props:PluginThreadListProps) {
     </Group>;
   }
   const failure=catalogError||error||(state.status==='error'?'Не удалось загрузить треды BB.':'');
-  return <div className="pst-sidebar" aria-label="Треды по пространствам и проектам">
-    <div className="pst-toolbar"><label className="pst-search"><Icon name="Search"/><input aria-label="Поиск тредов" placeholder="Поиск тредов" value={query} onChange={e=>setQuery(e.target.value)}/></label>
-      <button className="pst-archive-filter" aria-label="Показать архивные треды" title="Показать архивные треды" aria-pressed={archived} onClick={()=>setArchived(!archived)}><Icon name="Archive"/></button>
+  return <RowContext.Provider value={{...selection.controls,location:view==='spaces'?undefined:location}}>
+    <div ref={selection.root} onKeyDown={e=>{if(e.key==='Escape')selection.reset();}} className="pst-sidebar" aria-label="Треды по пространствам и проектам">
+    <div className="pst-toolbar"><label className="pst-search"><Icon name="Search"/><input aria-label="Поиск тредов" placeholder="Поиск тредов" value={query} onChange={e=>{selection.reset();setQuery(e.target.value);}}/></label>
+      <button className="pst-archive-filter" title="Выбрать треды" aria-label="Выбрать треды" aria-pressed={selection.controls.selecting} onClick={selection.toggle}><Icon name="ListChecks"/></button>
+      <button className="pst-archive-filter" aria-label="Показать архивные треды" title="Показать архивные треды" aria-pressed={archived} onClick={()=>{selection.reset();setArchived(!archived);}}><Icon name="Archive"/></button>
     </div>
     {failure?<div role="alert" className="pst-notice">{failure}<button onClick={()=>{refresh();retry();}}>Повторить</button></div>:!ready||!catalogReady?<p role="status" className="pst-notice">Загрузка тредов…</p>:<>
       <AttentionCenter threads={state.threads} tones={tones} location={location} onNavigate={props.onNavigate}/>
+      <div className="pst-views" role="group" aria-label="Режим списка">{(['spaces','recent','hosts'] as const).map(v=>
+        <button key={v} aria-pressed={view===v} onClick={()=>switchView(v)}>{({spaces:'Пространства',recent:'Недавние',hosts:'Устройства'})[v]}</button>)}</div>
+      {selection.toolbar}
+      {view==='recent'?rows(views(state.threads),30):view==='hosts'?machineGroups(state.threads).map(host=>{
+        const nodes=views(host.threads);
+        return nodes.length?<Group key={host.id} id={'host-'+host.id} title={host.name} {...stats(nodes)}>{rows(nodes)}</Group>:null;
+      }):<>
       {quietCount>0&&<button className="pst-more" aria-expanded={showQuiet} onClick={()=>setShowQuiet(!showQuiet)}>{showQuiet?'Скрыть неактивные проекты':'Показать неактивные проекты'} ({quietCount})</button>}
       {grouped.pinned.length>0&&<Group id="pinned" title="Закреплённые" {...stats(grouped.pinned)}>{rows(grouped.pinned)}</Group>}
       {grouped.spaces.map(group=>{
         const nodes=[...group.common,...group.projects.flatMap(p=>p.threads)];
         if(searching&&!nodes.length)return null;
-        return <Group key={group.space.id} id={'space-'+group.space.id} title={group.space.name} {...stats(nodes)} onNew={()=>openSpace(group.space)} onSettings={()=>{navigate.toPluginPanel('spaces',{subPath:group.space.id+'/settings'});props.onNavigate();}}>
-          {(!searching||group.common.length>0)&&<Group id={'common-'+group.space.id} title="Общие треды" {...stats(group.common)} icon="MessageSquare" onNew={()=>openSpace(group.space)}>{rows(group.common)}</Group>}
+        return <Group target={{spaceId:group.space.id,scope:'project'}} key={group.space.id} id={'space-'+group.space.id} title={group.space.name} {...stats(nodes)} onNew={()=>openSpace(group.space)} onSettings={()=>{navigate.toPluginPanel('spaces',{subPath:group.space.id+'/settings'});props.onNavigate();}}>
+          {(!searching||group.common.length>0)&&<Group target={{spaceId:group.space.id,scope:'space'}} id={'common-'+group.space.id} title="Общие треды" {...stats(group.common)} icon="MessageSquare" onNew={()=>openSpace(group.space)}>{rows(group.common)}</Group>}
           {group.projects.map(p=>projectGroup(p,group.space))}
         </Group>;
       })}
       {(other.length>0||loose.some(p=>showQuiet||!quiet(p.threads)))&&<div className="pst-loose-label">Треды вне пространств</div>}
       {loose.map(p=>projectGroup(p))}
       {other.length>0&&<Group id="other" title="Другие треды" {...stats(other)}>{rows(other)}</Group>}
+      </>}
       {state.experimental_archived?.hasNextPage&&<button className="pst-more" disabled={state.experimental_archived.isFetchingNextPage} onClick={()=>void state.experimental_archived?.fetchNextPage()}>Загрузить ещё архивные треды</button>}
       {state.experimental_archived?.isFetchNextPageError&&<p role="alert">Архив загружен частично. Повторите загрузку.</p>}
     </>}
-    {transferSelection&&<ProjectTransferDialog {...transferSelection} spaces={spaces} onClose={()=>setTransferSelection(null)}/>}
-  </div>;
+    {transferSelection&&<ProjectTransferDialog {...transferSelection} spaces={spaces} onClose={()=>{selection.reset();setTransferSelection(null);}}/>}
+  </div>
+  </RowContext.Provider>;
 }

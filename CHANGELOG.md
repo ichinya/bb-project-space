@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Switch between spaces, recent activity and devices. Select chats by range or checkbox, copy references, or drag them to a destination and review the transfer.
+
 ## 0.3.0
 
 - Add an attention center for questions, errors and completed threads. Keep important families visible, sort by descendant activity and fold quiet projects.
