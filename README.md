@@ -1,12 +1,14 @@
 # Project Spaces
 
 A BB plugin for related repositories, shared context and project threads.
-Project Spaces 0.2 uses **ai-workspace** for shared files, notes and groups, and
+Project Spaces uses **ai-workspace** for shared files, notes and groups, and
 **Repowise** for code queries and relationships across the space's repositories.
 Both integrations use the thread's actual device and checkout; the active
 worktree replaces its project's base checkout.
 
-## Version 0.2.0
+## Sidebar
+
+The attention center opens the chat that requested input. Completing the read action only acknowledges successful outcomes. Activity in a child moves the family up. Active, unread, pinned and waiting chats bypass the initial 12-branch limit. Use the inactive-projects toggle to reveal empty projects and those quiet for 14 days. Search and archive view ignore this filter.
 
 ### Set up context
 
@@ -261,7 +263,7 @@ bb plugin build
 bb plugin install . --yes
 ```
 
-The plugin requires BB 0.49+ and Plugin SDK 0.6.132+. Space/thread organization
+The plugin requires BB 0.51+ and Plugin SDK 0.6.216+. Space/thread organization
 does not require an external context service. ai-workspace and Repowise are
 optional CLIs installed on each selected device; chats use your configured provider.
 

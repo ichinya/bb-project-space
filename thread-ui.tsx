@@ -17,7 +17,6 @@ import {
   experimental_useRpcKeyedQuery as useRpcKeyedQuery,
   useSidebarThreadDraftIds,
   useSidebarThreadRowStatus,
-  useSidebarThreadRowStatuses,
   useSidebarThreadShortcut,
   type PluginSidebarThread, type PluginThreadListProps,
 } from '@get-bb/plugin-sdk/app';
@@ -26,7 +25,9 @@ import type { Space } from './model';
 import { flattenThreads, groupThreads, type ThreadBinding, type ThreadNode } from './threads.ts';
 import './thread-list.css';
 import { githubPrStatus, githubPullRequestUrl } from './github.ts';
-import { threadAttentionTone, threadFamilyAttention, type ThreadAttention } from './thread-attention.ts';
+import { AttentionCenter, useTones } from './attention-ui.tsx';
+import { attentionCount, quietProject, visibleRoots, type Row } from './sidebar.ts';
+import { threadFamilyAttention, type ThreadAttention } from './thread-attention.ts';
 import { ProjectTransferDialog,type ProjectTransferSelection } from './thread-transfer-ui.tsx';
 import { ProjectActions } from './project-actions-ui.tsx';
 
@@ -74,10 +75,10 @@ export function useGroupedThreads(spaces: readonly Space[], includeArchived = fa
   }, [state.status,key,epoch,rpc]);
   const ready = state.status === 'ready' && loaded !== null;
   const grouped = useMemo(() => groupThreads(state.threads, spaces, loaded?.bindings ?? {}, {includeArchived,query,separatePinned}), [state.threads,spaces,loaded,includeArchived,query,separatePinned]);
-  return {state,grouped,ready,error,retry};
+  return {state,grouped,ready,error,retry,bindings:loaded?.bindings};
 }
 
-function ThreadRow({node,activeThreadId,onNavigate,attention}:{node:ThreadNode<PluginSidebarThread>;activeThreadId?:string|null;onNavigate?:()=>void;attention:ReadonlyMap<string,ThreadAttention>}) {
+function ThreadRow({node,activeThreadId,onNavigate,attention,query}:{query:string;node:ThreadNode<PluginSidebarThread>;activeThreadId?:string|null;onNavigate?:()=>void;attention:ReadonlyMap<string,ThreadAttention>}) {
   const navigate = useBbNavigate(),sdk=useSdk();
   const [expanded,setExpanded] = useState(false);
   const thread = node.thread;
@@ -88,6 +89,9 @@ function ThreadRow({node,activeThreadId,onNavigate,attention}:{node:ThreadNode<P
   const shortcut = useSidebarThreadShortcut(thread.id);
   const quickAction = useThreadActions(thread, {keys:['bb--core/archive']})[0]?.action;
   const hidden = expanded ? [] : flattenThreads(node.children);
+  const reveal=useMemo(()=>flattenThreads(node.children).some(t=>query?t.displayTitle.toLocaleLowerCase().includes(query):t.id===activeThreadId)
+    ? query||activeThreadId : null,[node,query,activeThreadId]);
+  useEffect(()=>{if(reveal)setExpanded(true);},[reveal]);
   const hasUnsubmittedDraft = draftIds.has(thread.id) || hidden.some(child => draftIds.has(child.id));
   const status = resolveStatus({thread,hiddenThreads:hidden,hasUnsubmittedDraft,rowStatus});
   const threadAttention = attention.get(thread.id);
@@ -119,21 +123,28 @@ function ThreadRow({node,activeThreadId,onNavigate,attention}:{node:ThreadNode<P
         </span>
       </span>
     </div></ThreadContextMenu>
-    {expanded&&<div className="pst-children">{node.children.map(child=><ThreadRow key={child.thread.id} node={child} activeThreadId={activeThreadId} onNavigate={onNavigate} attention={attention}/>)}</div>}
+    {expanded&&<div className="pst-children">{node.children.map(child=><ThreadRow key={child.thread.id} node={child} activeThreadId={activeThreadId} onNavigate={onNavigate} attention={attention} query={query}/>)}</div>}
   </div>;
 }
 
-export function ThreadRows({nodes,activeThreadId,onNavigate,initialLimit=12}:{nodes:ThreadNode<PluginSidebarThread>[];activeThreadId?:string|null;onNavigate?:()=>void;initialLimit?:number}) {
+export function ThreadRows({nodes,activeThreadId,onNavigate,initialLimit=12,query=''}:{query?:string;nodes:ThreadNode<PluginSidebarThread>[];activeThreadId?:string|null;onNavigate?:()=>void;initialLimit?:number}) {
   const [limit,setLimit] = useState(initialLimit);
-  const rowStatuses=useSidebarThreadRowStatuses(),draftIds=useSidebarThreadDraftIds();
-  const attention=useMemo(()=>threadFamilyAttention(nodes,thread=>threadAttentionTone(thread.isUnread,resolveStatus({thread,hiddenThreads:[],hasUnsubmittedDraft:draftIds.has(thread.id),rowStatus:rowStatuses.get(thread.id)??null}),thread.id===activeThreadId,thread.hasPendingInteraction)),[nodes,rowStatuses,draftIds,activeThreadId]);
-  return <div className="pst-rows">{nodes.slice(0,limit).map(node=><ThreadRow key={node.thread.id} node={node} activeThreadId={activeThreadId} onNavigate={onNavigate} attention={attention}/>)}{nodes.length>limit&&<button className="pst-more" onClick={()=>setLimit(limit+initialLimit)}>Ещё {Math.min(initialLimit,nodes.length-limit)} из {nodes.length-limit}</button>}</div>;
+  const all=useMemo(()=>flattenThreads(nodes),[nodes]);
+  const tones=useTones(all,activeThreadId);
+  const attention=useMemo(()=>threadFamilyAttention(nodes,t=>tones.get(t.id)??null),[nodes,tones]);
+  const shown=query.trim()?nodes:visibleRoots(nodes,limit,activeThreadId,tones);
+  const rest=nodes.length-shown.length;
+  return <div className="pst-rows">
+    {shown.map(node=><ThreadRow key={node.thread.id} node={node} activeThreadId={activeThreadId} onNavigate={onNavigate} attention={attention} query={query.trim().toLocaleLowerCase()}/>)}
+    {rest>0&&<button className="pst-more" onClick={()=>setLimit(limit+initialLimit)}>Показать ещё ({rest})</button>}
+  </div>;
 }
 
-function Group({id,title,count,children,open=true,icon,onNew,onSettings,repository,project,onTransfer}:{id:string;title:string;count?:number;children:ReactNode;open?:boolean;icon?:string;onNew?:()=>void;onSettings?:()=>void;repository?:Repository|null;project?:{id:string;name:string};onTransfer?:()=>void}) {
+function Group({id,title,count,alerts,reveal,children,open=true,icon,onNew,onSettings,repository,project,onTransfer}:{id:string;title:string;count?:number;alerts?:number;reveal?:string|null;children:ReactNode;open?:boolean;icon?:string;onNew?:()=>void;onSettings?:()=>void;repository?:Repository|null;project?:{id:string;name:string};onTransfer?:()=>void}) {
   const navigate=useBbNavigate(),pluginId=experimental_usePluginId();
   const storageKey=`${pluginId}.group.${id}`;
   const [expanded,setExpanded] = useState(()=>{try {const value=localStorage.getItem(storageKey)??localStorage.getItem('project-spaces.group.'+id);return value===null?open:value==='open';}catch{return open;}});
+  useEffect(()=>{if(reveal)setExpanded(true);},[reveal]);
   const toggle=()=>{setExpanded(prev=>{const next=!prev;try{localStorage.setItem(storageKey,next?'open':'closed');}catch{/* Storage may be unavailable in an embedded client. */}return next;});};
   return <section className={'pst-group'+(icon?' pst-project-group':'')}>
     <div className="pst-heading">
@@ -141,6 +152,7 @@ function Group({id,title,count,children,open=true,icon,onNew,onSettings,reposito
         {icon&&<Icon name={icon} className="pst-group-icon"/>}<span>{title}</span>
         <Icon name="ChevronRight" className={expanded?'pst-chevron pst-rotated':'pst-chevron'}/>
       </button>
+      {!!alerts&&!expanded&&<small className="pst-alert-count" title="Требуют внимания">{alerts}</small>}
       {count!==undefined&&count>0&&<small className="pst-count">{count}</small>}
       <span className="pst-heading-actions">
         {repository&&<a href={repository.url} target="_blank" rel="noopener noreferrer" title={`${repository.label}: ${title}`} aria-label={`Открыть репозиторий ${title} (${repository.label})`} onClick={event=>{if(!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&event.button===0&&navigate.openUrl(repository.url))event.preventDefault();}}><RepositoryIcon provider={repository.provider}/></a>}
@@ -164,24 +176,63 @@ export function SpaceThreadSidebar(props:PluginThreadListProps) {
   const sdk=useSdk();
   useEffect(()=>sdk.subscribe({event:'project:changed',callback:refresh}),[sdk,refresh]);
   useEffect(()=>sdk.subscribe({event:'realtime:connection',callback:event=>{if(event.reconnected)refresh();}}),[sdk,refresh]);
-  const {state,grouped,ready,error,retry}=useGroupedThreads(spaces,archived,query);
+  const {state,grouped,ready,error,retry,bindings}=useGroupedThreads(spaces,archived,query);
+  const [showQuiet,setShowQuiet]=useState(false);
+  const [now,setNow]=useState(Date.now);
+  useEffect(()=>{
+    const timer=setInterval(()=>setNow(Date.now()),60_000);
+    return ()=>clearInterval(timer);
+  },[]);
+  const tones=useTones(state.threads,props.activeThreadId);
+  const projectNames=new Map(state.projects.map(p=>[p.id,p.isPersonal?'Личные треды':p.name]));
+  const locations=new Map(spaces.map(s=>[s.id,s.name]));
+  const location=(t:PluginSidebarThread)=>{
+    const binding=bindings?.[t.id],space=binding?.spaceId&&locations.get(binding.spaceId);
+    return [space,binding?.scope==='space'?'Общие треды':projectNames.get(t.projectId)].filter(Boolean).join(' / ');
+  };
   const openSpace=(space:Space,projectId?:string)=>{navigate.toPluginPanel('spaces',{subPath:space.id+(projectId?'/project/'+projectId:'/common')});props.onNavigate();};
-  const rows=(nodes:ThreadNode<PluginSidebarThread>[])=><ThreadRows nodes={nodes} activeThreadId={props.activeThreadId} onNavigate={props.onNavigate}/>;
-  const count=(nodes:ThreadNode<PluginSidebarThread>[])=>flattenThreads(nodes).length;
+  const rows=(nodes:Row[],limit=12)=><ThreadRows nodes={nodes} activeThreadId={props.activeThreadId} onNavigate={props.onNavigate} initialLimit={limit} query={query}/>;
+  const searching=!!query.trim();
+  const stats=(nodes:Row[])=>({
+    count:flattenThreads(nodes).length,alerts:attentionCount(nodes,tones),
+    reveal:searching?query:flattenThreads(nodes).some(t=>t.id===props.activeThreadId)?props.activeThreadId:null,
+  });
+  const quiet=(nodes:Row[])=>!searching&&!archived&&quietProject(nodes,props.activeThreadId,tones,now);
+  const loose=state.projects.map(p=>({projectId:p.id,threads:grouped.loose.filter(n=>n.thread.projectId===p.id)})).filter(p=>p.threads.length);
+  const other=grouped.loose.filter(n=>!projectNames.has(n.thread.projectId));
+  const quietCount=[...grouped.spaces.flatMap(g=>g.projects),...loose].filter(p=>quiet(p.threads)).length;
+  function projectGroup({projectId,threads}: {projectId:string;threads:Row[]},space?:Space) {
+    const meta=state.projects.find(p=>p.id===projectId);
+    if((searching&&!threads.length)||(!showQuiet&&quiet(threads)))return null;
+    const project=meta&&!meta.isPersonal?{id:projectId,name:meta.name}:undefined;
+    return <Group key={projectId} id={space?space.id+'-'+projectId:'project-'+projectId}
+      title={projectNames.get(projectId)??'Недоступный проект'} {...stats(threads)}
+      icon={meta?.isPersonal?undefined:'Folder'} repository={repositories[projectId]} project={project}
+      onNew={meta?()=>{if(space)openSpace(space,projectId);else {navigate.toCompose({projectId});props.onNavigate();}}:undefined}
+      onTransfer={project&&threads.length?()=>setTransferSelection({projectId,threadIds:threads.map(n=>n.thread.id),currentSpaceId:space?.id}):undefined}>
+      {rows(threads)}
+    </Group>;
+  }
   const failure=catalogError||error||(state.status==='error'?'Не удалось загрузить треды BB.':'');
   return <div className="pst-sidebar" aria-label="Треды по пространствам и проектам">
-    <div className="pst-toolbar"><label className="pst-search"><Icon name="Search"/><input aria-label="Поиск тредов" placeholder="Поиск тредов" value={query} onChange={e=>setQuery(e.target.value)}/></label><button className="pst-archive-filter" aria-label="Показать архивные треды" title="Показать архивные треды" aria-pressed={archived} onClick={()=>setArchived(!archived)}><Icon name="Archive"/></button></div>
+    <div className="pst-toolbar"><label className="pst-search"><Icon name="Search"/><input aria-label="Поиск тредов" placeholder="Поиск тредов" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+      <button className="pst-archive-filter" aria-label="Показать архивные треды" title="Показать архивные треды" aria-pressed={archived} onClick={()=>setArchived(!archived)}><Icon name="Archive"/></button>
+    </div>
     {failure?<div role="alert" className="pst-notice">{failure}<button onClick={()=>{refresh();retry();}}>Повторить</button></div>:!ready||!catalogReady?<p role="status" className="pst-notice">Загрузка тредов…</p>:<>
-      {grouped.pinned.length>0&&<Group id="pinned" title="Закреплённые" count={count(grouped.pinned)}>{rows(grouped.pinned)}</Group>}
-      {grouped.spaces.map(group=><Group key={group.space.id} id={'space-'+group.space.id} title={group.space.name} count={count(group.common)+group.projects.reduce((sum,p)=>sum+count(p.threads),0)} onNew={()=>openSpace(group.space)} onSettings={()=>{navigate.toPluginPanel('spaces',{subPath:group.space.id+'/settings'});props.onNavigate();}}>
-        <Group id={'common-'+group.space.id} title="Общие треды" count={count(group.common)} icon="MessageSquare" onNew={()=>openSpace(group.space)}>{rows(group.common)}</Group>
-        {group.projects.map(project=>{const projectMeta=state.projects.find(p=>p.id===project.projectId);return <Group key={project.projectId} id={group.space.id+'-'+project.projectId} title={projectMeta?.name??'Недоступный проект'} count={count(project.threads)} icon="Folder" repository={repositories[project.projectId]} project={projectMeta?{id:project.projectId,name:projectMeta.name}:undefined} onNew={projectMeta?()=>openSpace(group.space,project.projectId):undefined} onTransfer={project.threads.length&&projectMeta?()=>setTransferSelection({projectId:project.projectId,threadIds:project.threads.map(n=>n.thread.id),currentSpaceId:group.space.id}):undefined}>
-          {rows(project.threads)}
-        </Group>;})}
-      </Group>)}
-      {grouped.loose.length>0&&<div className="pst-loose-label">Треды вне пространств</div>}
-      {state.projects.map(project=>{const nodes=grouped.loose.filter(n=>n.thread.projectId===project.id);if(!nodes.length)return null;return <Group key={project.id} id={'project-'+project.id} title={project.isPersonal?'Личные треды':project.name} count={count(nodes)} icon={project.isPersonal?undefined:'Folder'} repository={repositories[project.id]} project={project.isPersonal?undefined:{id:project.id,name:project.name}} onTransfer={!project.isPersonal?()=>setTransferSelection({projectId:project.id,threadIds:nodes.map(n=>n.thread.id)}):undefined} onNew={()=>{navigate.toCompose({projectId:project.id});props.onNavigate();}}>{rows(nodes)}</Group>;})}
-      {grouped.loose.some(n=>!state.projects.some(p=>p.id===n.thread.projectId))&&<Group id="other" title="Другие треды">{rows(grouped.loose.filter(n=>!state.projects.some(p=>p.id===n.thread.projectId)))}</Group>}
+      <AttentionCenter threads={state.threads} tones={tones} location={location} onNavigate={props.onNavigate}/>
+      {quietCount>0&&<button className="pst-more" aria-expanded={showQuiet} onClick={()=>setShowQuiet(!showQuiet)}>{showQuiet?'Скрыть неактивные проекты':'Показать неактивные проекты'} ({quietCount})</button>}
+      {grouped.pinned.length>0&&<Group id="pinned" title="Закреплённые" {...stats(grouped.pinned)}>{rows(grouped.pinned)}</Group>}
+      {grouped.spaces.map(group=>{
+        const nodes=[...group.common,...group.projects.flatMap(p=>p.threads)];
+        if(searching&&!nodes.length)return null;
+        return <Group key={group.space.id} id={'space-'+group.space.id} title={group.space.name} {...stats(nodes)} onNew={()=>openSpace(group.space)} onSettings={()=>{navigate.toPluginPanel('spaces',{subPath:group.space.id+'/settings'});props.onNavigate();}}>
+          {(!searching||group.common.length>0)&&<Group id={'common-'+group.space.id} title="Общие треды" {...stats(group.common)} icon="MessageSquare" onNew={()=>openSpace(group.space)}>{rows(group.common)}</Group>}
+          {group.projects.map(p=>projectGroup(p,group.space))}
+        </Group>;
+      })}
+      {(other.length>0||loose.some(p=>showQuiet||!quiet(p.threads)))&&<div className="pst-loose-label">Треды вне пространств</div>}
+      {loose.map(p=>projectGroup(p))}
+      {other.length>0&&<Group id="other" title="Другие треды" {...stats(other)}>{rows(other)}</Group>}
       {state.experimental_archived?.hasNextPage&&<button className="pst-more" disabled={state.experimental_archived.isFetchingNextPage} onClick={()=>void state.experimental_archived?.fetchNextPage()}>Загрузить ещё архивные треды</button>}
       {state.experimental_archived?.isFetchNextPageError&&<p role="alert">Архив загружен частично. Повторите загрузку.</p>}
     </>}

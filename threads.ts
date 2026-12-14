@@ -4,10 +4,15 @@ export type ThreadScope = 'space' | 'project';
 export type ThreadBinding = { spaceId: string | null; scope: ThreadScope };
 export type GroupableThread = {
   id: string; projectId: string; parentThreadId: string | null;
-  displayTitle: string; updatedAt: number; isPinned: boolean;
+  displayTitle: string; updatedAt: number; latestAttentionAt?: number; isPinned: boolean;
   isArchived: boolean; isHidden: boolean;
 };
-export type ThreadNode<T extends GroupableThread> = { thread: T; children: ThreadNode<T>[] };
+export type ThreadNode<T extends GroupableThread> = { thread: T; children: ThreadNode<T>[]; activityAt?: number };
+
+export function byActivity<T extends GroupableThread>(a: ThreadNode<T>, b: ThreadNode<T>) {
+  return (b.activityAt ?? b.thread.updatedAt) - (a.activityAt ?? a.thread.updatedAt)
+    || a.thread.id.localeCompare(b.thread.id);
+}
 
 /** Old 0.1 metadata did not distinguish launch buttons. Keep those chats under their project. */
 export function readThreadBinding(metadata: unknown): ThreadBinding | null {
@@ -27,7 +32,7 @@ export function groupThreads<T extends GroupableThread>(
   threads: readonly T[], spaces: readonly Space[], bindings: Readonly<Record<string, ThreadBinding>>,
   options: { includeArchived?: boolean; query?: string; separatePinned?: boolean } = {},
 ) {
-  const visible = threads.filter(t => !t.isHidden && (options.includeArchived || !t.isArchived));
+  const visible = [...new Map(threads.filter(t => !t.isHidden && (options.includeArchived || !t.isArchived)).map(t => [t.id,t])).values()];
   const byId = new Map(visible.map(t => [t.id, t]));
   const roots = new Map<string, ThreadNode<T>>();
   const parentOf = new Map<string, string | null>();
@@ -64,8 +69,11 @@ export function groupThreads<T extends GroupableThread>(
   const matches = (node: ThreadNode<T>): boolean => !query || node.thread.displayTitle.toLocaleLowerCase().includes(query) || node.children.some(matches);
   const pinnedFamily = (node: ThreadNode<T>): boolean => node.thread.isPinned || node.children.some(pinnedFamily);
   const sort = (nodes: ThreadNode<T>[]) => {
-    nodes.sort((a,b) => b.thread.updatedAt-a.thread.updatedAt || a.thread.id.localeCompare(b.thread.id));
-    nodes.forEach(n => sort(n.children));
+    for (const node of nodes) {
+      sort(node.children);
+      node.activityAt = Math.max(node.thread.updatedAt, node.thread.latestAttentionAt ?? 0, node.children[0]?.activityAt ?? 0);
+    }
+    nodes.sort(byActivity);
   };
   sort(families);
   const groups = spaces.map(space => ({ space, common: [] as ThreadNode<T>[], projects: space.projectIds.map(projectId => ({projectId, threads: [] as ThreadNode<T>[]})) }));

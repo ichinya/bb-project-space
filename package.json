@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-project-spaces",
-  "version": "0.2.5",
+  "version": "0.3.0",
   "type": "module",
   "repository": {
     "type": "git",
@@ -16,7 +16,7 @@
   },
   "bb": {
     "name": "Project Spaces",
-    "description": "Related repositories and threads with ai-workspace shared materials and Repowise code context.",
+    "description": "Group related repositories and chats, find questions that need an answer, and share code context across projects.",
     "branding": {
       "icon": "./assets/icon.svg"
     },
@@ -27,8 +27,7 @@
   "bbMarketplace": {
     "category": "memory-and-context",
     "secondaryCategories": [
-      "thread-management",
-      "environments"
+      "thread-management"
     ]
   },
   "scripts": {
@@ -37,13 +36,13 @@
     "test": "node --experimental-strip-types --test tests/*.test.ts"
   },
   "dependencies": {
-    "@get-bb/plugin-sdk": "0.6.216",
+    "@get-bb/plugin-sdk": "0.6.255",
     "@radix-ui/react-slot": "^1.5.0",
     "fflate": "^0.8.3",
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@radix-ui/react-dialog": "^1.3.1",
+    "@radix-ui/react-dialog": "^1.3.2",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.11",
     "@types/react": "^19.0.0",
@@ -52,7 +51,14 @@
     "clsx": "^2.1.1",
     "cron-parser": "^5.10.7",
     "hono": "^4.13.24",
-    "tailwind-merge": "^3.7.0",
+    "tailwind-merge": "^3.7.3",
     "typescript": "^7.0.2"
-  }
+  },
+  "keywords": [
+    "multi-repo",
+    "workspaces",
+    "repowise",
+    "ai-workspace",
+    "sidebar"
+  ]
 }

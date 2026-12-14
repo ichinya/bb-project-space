@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- Add an attention center for questions, errors and completed threads. Keep important families visible, sort by descendant activity and fold quiet projects.
+- Align SDK type pins and repair the marketplace categories.
+
 ## 0.2.5
 
 - Update dev dependencies to current majors: `better-sqlite3` `13`, `typescript`
