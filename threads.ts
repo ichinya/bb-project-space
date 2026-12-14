@@ -24,7 +24,10 @@ export function readThreadBinding(metadata: unknown): ThreadBinding | null {
 }
 
 export function threadMetadata(space: Space, scope: ThreadScope, workspaceMap: string, bindingOrigin:'launch'|'transfer'='launch') {
-  return { spaceId: space.id, threadScope: scope, spaceSnapshot: space, workspaceMap, bindingOrigin };
+  // Launch presets and notification rules are not agent instructions.
+  const snapshot = space.preferences ? { ...space } : space;
+  if (snapshot.preferences) delete snapshot.preferences;
+  return { spaceId: space.id, threadScope: scope, spaceSnapshot: snapshot, workspaceMap, bindingOrigin };
 }
 
 /** Every visible thread appears once. Families follow their visible root; no BB data is moved. */

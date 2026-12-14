@@ -283,3 +283,18 @@ screens. Ctrl/Cmd-click opens a split. Copy thread references or review a move
 or copy together. Drop rows onto a space heading, its common chats or a matching
 project to prefill the transfer dialog. Only confirmation runs the operation.
 Moves include descendants. Copies share the original environment when available.
+
+### Profiles and notifications
+
+Use **Профили и уведомления** to add and customize a launch template.
+Choose the default for the space and optionally override it for each project.
+The composer keeps a draft for each profile, project and scope. Templates seed
+the model, reasoning level, host, environment and an initial editable message.
+BB retains control of permissions and all choices are editable before sending.
+
+Space and project notification levels apply only to bound chats, through the
+optional Push notifications plugin. BB parent caps still apply. Personal
+levels take precedence. Changes to a level last applied by Project Spaces
+stop automatic updates for that chat. Check space settings for a retry if
+the notification plugin is unavailable. The context header shows the actual
+working directory and checks Repowise only when you expand it.

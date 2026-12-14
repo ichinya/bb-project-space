@@ -7,6 +7,9 @@ import { SpaceThreadSidebar, ThreadRows, useGroupedThreads } from './thread-ui';
 import './style.css';
 import { WorkspaceSettings } from './workspace-ui.tsx';
 import { AddFolderProject } from './add-folder-project.tsx';
+import {ContextHeader} from './context-ui.tsx';
+import {ProfileSettings,NotificationStatus} from './profiles-ui.tsx';
+import {defaultProfile,profileSeeds} from './profiles.ts';
 import { launchHostId } from './launch.ts';
 import { registerThreadTransferActions } from './thread-transfer-ui.tsx';
 import { RepowiseSettings } from './repowise-ui.tsx';
@@ -24,6 +27,7 @@ function SpacesPage({subPath}:PluginNavPanelProps){
   const [editing,setEditing]=useState(false),[editRevision,setEditRevision]=useState(0),[launch,setLaunch]=useState(false),[primary,setPrimary]=useState('');
   const [error,setError]=useState(''),[busy,setBusy]=useState(false),[folderPath,setFolderPath]=useState(''),[folderHost,setFolderHost]=useState('');
   const [launchScope,setLaunchScope]=useState<ThreadScope>('space'),[showArchived,setShowArchived]=useState(false);
+  const [profileId,setProfileId]=useState<string|null>(null);
   const [composerRequest,setComposerRequest]=useState(0);
   const [projectSearch,setProjectSearch]=useState('');
   const [confirmRemove,setConfirmRemove]=useState<Space|null>(null);
@@ -36,6 +40,7 @@ function SpacesPage({subPath}:PluginNavPanelProps){
   useEffect(()=>sdk.subscribe({event:'realtime:connection',callback:event=>{if(event.reconnected)refresh();}}),[sdk,refresh]);
   const space=data?.spaces.find(s=>s.id===selected)??null,hosts=data?.hosts??[];
   useEffect(()=>{if(hosts.length&&!hosts.some(h=>h.id===folderHost))setFolderHost(hosts[0]!.id);},[hosts,folderHost]);
+  const profile=space&&(profileId===null?defaultProfile(space,primary):space.preferences?.profiles.find(p=>p.id===profileId));
   const hostName=(id:string)=>hosts.find(h=>h.id===id)?.name??id;
   const savedDraft=data?.spaces.find(s=>s.id===draft?.id);
   const dirty=!!draft&&JSON.stringify(draft)!==JSON.stringify(savedDraft);
@@ -50,15 +55,17 @@ function SpacesPage({subPath}:PluginNavPanelProps){
     if(route[1]==='settings'){setDraft(structuredClone(target));setProjectSearch('');setEditing(true);setLaunch(false);setEditRevision(data.revision);setError('');return;}
     setEditing(false);
     const projectId=route[1]==='project'&&target.projectIds.includes(route[2]??'')?route[2]!:target.primaryProjectId;
-    setPrimary(projectId);setLaunchScope(route[1]==='project'?'project':'space');setLaunch(route[1]==='common'||route[1]==='project');setComposerRequest(value=>value+1);
+    setProfileId(null);setPrimary(projectId);setLaunchScope(route[1]==='project'?'project':'space');setLaunch(route[1]==='common'||route[1]==='project');setComposerRequest(value=>value+1);
   },[subPath,data]);
   useEffect(()=>{if(launch&&!editing)composerRef.current?.scrollIntoView({block:'start',behavior:'auto'});},[launch,editing,primary,launchScope,selected,composerRequest]);
-  const openComposer=(projectId:string,scope:ThreadScope)=>{setPrimary(projectId);setLaunchScope(scope);setLaunch(true);setComposerRequest(value=>value+1);};
+  const openComposer=(projectId:string,scope:ThreadScope)=>{setProfileId(null);setPrimary(projectId);setLaunchScope(scope);setLaunch(true);setComposerRequest(value=>value+1);};
   const closeComposer=()=>{setLaunch(false);if(space)clearSubRoute(space.id);};
   const edit=(s:Space)=>{setDraft(structuredClone(s));setProjectSearch('');setEditing(true);setLaunch(false);setEditRevision(data?.revision??0);setError('');};
   const closeEditing=()=>{setEditing(false);if(selected)clearSubRoute(selected);else clearSubRoute();};
   const select=(s:Space)=>{setSelected(s.id);setPrimary(s.primaryProjectId);setEditing(false);setLaunch(false);setError('');clearSubRoute(s.id);};
-  const save=async()=>{if(!draft)return;setBusy(true);setError('');try{const s=await rpc.call('save',{space:draft,revision:editRevision});const catalog=await rpc.call('catalog');setData(catalog);setEditRevision(catalog.revision);setDraft(structuredClone(s));setSelected(s.id);setPrimary(s.primaryProjectId);}catch(e){report(e);}finally{setBusy(false);}};
+  const save=async()=>{if(!draft)return;setBusy(true);setError('');try{const payload=structuredClone(draft);
+    if(payload.preferences)for(const id of Object.keys(payload.preferences.projects))if(!payload.projectIds.includes(id))delete payload.preferences.projects[id];
+    const s=await rpc.call('save',{space:payload,revision:editRevision});const catalog=await rpc.call('catalog');setData(catalog);setEditRevision(catalog.revision);setDraft(structuredClone(s));setSelected(s.id);setPrimary(s.primaryProjectId);}catch(e){report(e);}finally{setBusy(false);}};
   const submit=async(request:NewThreadRequest)=>{if(!space)throw new Error('Выберите пространство.');setError('');try{
     if(!space.projectIds.includes(request.projectId))throw new Error('В композере выбран проект вне этого пространства. Выберите проект пространства.');
     const hostId=await launchHostId(request.environment,sdk);
@@ -66,7 +73,15 @@ function SpacesPage({subPath}:PluginNavPanelProps){
     const thread=await sdk.threads.spawn({...request,pluginMetadata:threadMetadata(space,launchScope,context.instructions)});
     navigate.toThread(thread.id);setLaunch(false);
   }catch(e){report(e);throw e;}};
-  const composer=launch&&space&&data?<section className="ps-composer" aria-label="Новый чат"><div className="ps-composer-header"><h3>{launchScope==='space'?'Общий тред пространства':'Тред проекта'} {launchScope==='space'?space.name:data.projects.find(project=>project.id===primary)?.name}</h3></div><p className="ps-muted">Основной проект можно изменить в композере. Для изоляции выберите штатный worktree BB. Остальные репозитории используются как справочный контекст.</p><NewThreadComposer key={space.id+primary+launchScope} defaultProjectId={primary} draftKey={'space-'+space.id+'-'+primary+'-'+launchScope} onSubmit={submit}/></section>:null;
+  const composer=launch&&space&&data?<section className="ps-composer" aria-label="Новый чат"><div className="ps-composer-header"><h3>{launchScope==='space'?'Общий тред пространства':'Тред проекта'} {launchScope==='space'?space.name:data.projects.find(project=>project.id===primary)?.name}</h3></div><p className="ps-muted">Основной проект можно изменить в композере. Для изоляции выберите штатный worktree BB. Остальные репозитории используются как справочный контекст.</p>
+    {!!space.preferences?.profiles.length&&<label>Профиль запуска<select value={profile?.id??''} onChange={e=>setProfileId(e.target.value)}>
+      <option value="">Настройки BB</option>{space.preferences.profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+    </select></label>}
+    {profile?.hostId&&!data.projects.find(p=>p.id===primary)?.sources.some(s=>s.hostId===profile.hostId)?
+      <p role="alert">Устройство профиля недоступно для этого проекта. Выберите другой профиль или настройки BB.</p>:
+      <NewThreadComposer key={space.id+primary+launchScope+(profile?.id??'')} {...profileSeeds(profile??undefined)} defaultProjectId={primary}
+        draftKey={'space-'+space.id+'-'+primary+'-'+launchScope+(profile?'-'+profile.id:'')} onSubmit={submit}/>}
+    </section>:null;
   return <div className="ps-root"><header className="ps-header"><div><span className="ps-kicker">PROJECT SPACES</span><h1>Работа в контексте проекта</h1><p>Связанные проекты и папки в одном пространстве. Чаты и Git остаются в BB.</p></div><button onClick={()=>edit(empty(data?.projects[0]?.id??''))} disabled={!data}>Создать пространство</button></header>
   {error&&<div role="alert" className="ps-error">{error}</div>}
   {!data?<p role="status">Загрузка…</p>:<div className="ps-layout"><aside><button onClick={refresh}>Обновить</button>{data.spaces.map(s=><button key={s.id} aria-current={selected===s.id?'page':undefined} className="ps-space" onClick={()=>select(s)}><strong>{s.name}</strong><small>Проекты: {s.projectIds.length} · Папки: {s.folders.length}</small></button>)}{!data.spaces.length&&<p className="ps-muted">Создайте пространство и добавьте существующие проекты BB.</p>}</aside><main>
@@ -81,6 +96,8 @@ function SpacesPage({subPath}:PluginNavPanelProps){
       <label>Основной проект<select required value={draft.primaryProjectId} onChange={e=>setDraft({...draft,primaryProjectId:e.target.value})}>{draft.projectIds.map(id=><option key={id} value={id}>{data.projects.find(p=>p.id===id)?.name??id}</option>)}</select></label>
       <AddFolderProject key={draft.id} hosts={hosts} onBusy={setBusy} onCreated={project=>{setData(current=>current?{...current,projects:[...current.projects.filter(p=>p.id!==project.id),project]}:current);setDraft(current=>current?.id===draft.id?{...current,projectIds:[...new Set([...current.projectIds,project.id])],primaryProjectId:current.primaryProjectId||project.id}:current);}}/>
     </SettingsSection>
+    <ProfileSettings space={draft} hosts={hosts} projects={data.projects} onChange={setDraft}/>
+    <NotificationStatus/>
     <SettingsSection title="Дополнительные папки" summary={draft.folders.length?'Папок: '+draft.folders.length:'Не добавлены'}>
       <p className="ps-muted">Справочные пути на выбранном устройстве. Доступ агента определяется разрешениями BB.</p>
       <div className="ps-settings-list">{draft.folders.map((f,i)=><div className="ps-folder" key={`${f.hostId}:${f.path}:${i}`}><span className="ps-badge ps-host-badge">{hostName(f.hostId)}</span><code>{f.path}</code><button type="button" aria-label={'Убрать '+f.path} onClick={()=>setDraft({...draft,folders:draft.folders.filter((_,n)=>i!==n)})}>Убрать</button></div>)}</div>
@@ -115,6 +132,7 @@ export default definePluginApp(app=>{
   app.slots.messageDirective({id:'page-preview',component:PagePreview});
   app.slots.messageDirective({id:'browser-complete',component:BrowserComplete});
   registerThreadTransferActions(app);
+  app.slots.experimental_threadHeaderRow?.({id:"context",component:ContextHeader});
   app.slots.navPanel({id:'spaces',title:'Project Spaces',icon:'Folder',path:'spaces',component:SpacesPage});
   app.slots.experimental_threadList({id:'spaces',title:'Project Spaces',description:'Пространства → общие треды и проекты → треды проектов',component:SpaceThreadSidebar});
 });

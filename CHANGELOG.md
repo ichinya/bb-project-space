@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.0
+
+- Add reusable launch profiles and space and project notification defaults for bound chats. Display the current checkout and on-demand index status in the chat header.
+
 ## 0.4.0
 
 - Switch between spaces, recent activity and devices. Select chats by range or checkbox, copy references, or drag them to a destination and review the transfer.

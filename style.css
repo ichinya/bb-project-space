@@ -69,3 +69,12 @@
 .ps-dialog-actions button{padding:8px 12px;border:1px solid var(--border);border-radius:6px;background:var(--secondary);color:var(--secondary-foreground);cursor:pointer;font:inherit}
 .ps-dialog-actions button.ps-danger-button{background:var(--destructive);color:var(--destructive-foreground,var(--primary-foreground));border-color:var(--destructive)}
 .ps-dialog-actions button:disabled{opacity:.5;cursor:default}
+.ps-profile { border:1px solid var(--border); border-radius:8px; padding:12px; min-width:0; display:grid; gap:10px; }
+.ps-profile legend { padding:0 6px; font-size:12px; color:var(--muted-foreground); }
+.ps-profile .ps-actions,.ps-settings-content .ps-actions { flex-wrap:wrap; }
+.ps-context { min-width:0; font-size:12px; color:var(--muted-foreground); padding:3px 12px; border-bottom:1px solid var(--border); }
+.ps-context button { color:inherit; font:inherit; border:0; background:none; cursor:pointer; padding:3px; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.ps-context button:hover { color:var(--foreground); }
+.ps-context>div { display:flex; gap:4px 12px; flex-wrap:wrap; align-items:center; padding:4px; overflow-wrap:anywhere; }
+.ps-profile label,.ps-profile .ps-actions { margin:2px 0; }
+.ps-composer>label>select { margin:0 6px; border-radius:6px; padding:6px 9px; color:inherit; background:var(--background); border:1px solid var(--border); max-width:100%; }

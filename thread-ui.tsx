@@ -243,7 +243,7 @@ export function SpaceThreadSidebar(props:PluginThreadListProps) {
   return <RowContext.Provider value={{...selection.controls,location:view==='spaces'?undefined:location}}>
     <div ref={selection.root} onKeyDown={e=>{if(e.key==='Escape')selection.reset();}} className="pst-sidebar" aria-label="Треды по пространствам и проектам">
     <div className="pst-toolbar"><label className="pst-search"><Icon name="Search"/><input aria-label="Поиск тредов" placeholder="Поиск тредов" value={query} onChange={e=>{selection.reset();setQuery(e.target.value);}}/></label>
-      <button className="pst-archive-filter" title="Выбрать треды" aria-label="Выбрать треды" aria-pressed={selection.controls.selecting} onClick={selection.toggle}><Icon name="ListChecks"/></button>
+      <button className="pst-archive-filter" title="Выбрать треды" aria-label="Выбрать треды" aria-pressed={selection.controls.selecting} onClick={selection.toggle}><Icon name="Check"/></button>
       <button className="pst-archive-filter" aria-label="Показать архивные треды" title="Показать архивные треды" aria-pressed={archived} onClick={()=>{selection.reset();setArchived(!archived);}}><Icon name="Archive"/></button>
     </div>
     {failure?<div role="alert" className="pst-notice">{failure}<button onClick={()=>{refresh();retry();}}>Повторить</button></div>:!ready||!catalogReady?<p role="status" className="pst-notice">Загрузка тредов…</p>:<>

@@ -1,3 +1,4 @@
+import {preferencesSchema} from './profiles.ts';
 import { z } from 'zod';
 import { folderFlavor, folderIdentity } from './folder-project.ts';
 export const spaceSchema = z.object({
@@ -5,6 +6,7 @@ export const spaceSchema = z.object({
   projectIds:z.array(z.string().min(1)).min(1).max(40), primaryProjectId:z.string().min(1),
   folders:z.array(z.object({hostId:z.string().min(1),path:z.string().min(1).max(2048)})).max(40),
   instructions:z.string().max(12000), contextGroup:z.string().trim().max(100),
+  preferences:preferencesSchema.optional(),
   repowiseAutoRefresh:z.boolean().optional(),
   agentsHosts:z.array(z.string().min(1)).max(80).optional(),
 });
@@ -15,6 +17,14 @@ export function validateSpace(space:Space, projects:Project[]) {
   if(new Set(space.projectIds).size!==space.projectIds.length) throw new Error('Проект указан несколько раз.');
   if(!space.projectIds.includes(space.primaryProjectId)) throw new Error('Основной проект должен входить в пространство.');
   for(const id of space.projectIds) if(!projects.some(p=>p.id===id)) throw new Error(`Проект недоступен: ${id}`);
+  if(space.preferences){
+    const prefs=space.preferences,ids=new Set(prefs.profiles.map(p=>p.id));
+    if(ids.size!==prefs.profiles.length)throw new Error('Профиль указан несколько раз.');
+    for(const entry of [prefs.defaults,...Object.values(prefs.projects)]){
+      if(entry.profileId&&!ids.has(entry.profileId))throw new Error('Выберите существующий профиль запуска.');
+    }
+    if(Object.keys(prefs.projects).some(id=>!space.projectIds.includes(id)))throw new Error('Настройки относятся к удалённому проекту.');
+  }
   const keys=new Set<string>();
   for(const folder of space.folders){
     const flavor=folderFlavor(folder.path);

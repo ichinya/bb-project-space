@@ -1,3 +1,4 @@
+import {notificationSync} from './notifications.ts';
 import { randomUUID } from 'node:crypto';
 import { cliCommand, defineCli, defineRpcContract, PluginCliError, type BbPluginApi } from '@get-bb/plugin-sdk';
 import { z } from 'zod';
@@ -24,6 +25,9 @@ export const rpcContract=defineRpcContract({
   repowise_install:{input:z.object({hostId:z.string().min(1)}),output:repowiseSoftware},
   repowise_status:{input:z.object({id:z.string().uuid(),hostId:z.string().min(1)}),output:repowiseStatus},
   repowise_sync:{input:z.object({id:z.string().uuid(),hostId:z.string().min(1),revision:z.number().int()}),output:z.object({started:z.boolean()})},
+  thread_indexes:{input:z.object({threadId:z.string().min(1)}),output:repowiseStatus},
+  notification_status:{input:z.null(),output:z.object({running:z.boolean(),error:z.string()})},
+  notification_retry:{input:z.null(),output:z.null()},
   thread_transfer:{input:transferInput,output:transferResult},
   project_from_folder:{input:folderProjectInput,output:z.object({project:projectSchema,reused:z.boolean()})},
   workspace_software:{input:z.object({hostId:z.string().min(1),checkLatest:z.boolean()}),output:workspaceSoftware},
@@ -62,13 +66,20 @@ export default async function plugin(bb:BbPluginApi){
     void task.catch(cause=>{agentsErrors.set(hostId,String(cause));}).finally(()=>{agentsJobs.delete(hostId);bb.realtime.publish('agents-changed',{hostId});if(agentsPending.delete(hostId))refreshAgents(hostId);});return true;
   }
   const addFolderProject=makeFolderProjectAdder(bb.sdk);
-  const transfer=makeThreadTransfer(bb.sdk,read,projects,()=>bb.realtime.publish('thread-bindings-changed',{}));
+  const notifications=notificationSync(bb,read,disposeContext.signal);
+  notifications.schedule();
+  bb.events.on('thread.deleted',({thread})=>{notifications.forget(thread.id);});
+  bb.events.on('thread.unarchived',({thread})=>notifications.schedule(thread.id));
+  const transfer=makeThreadTransfer(bb.sdk,read,projects,()=>{bb.realtime.publish('thread-bindings-changed',{});notifications.schedule();});
   const inheritThread=makeThreadInheritance(bb.sdk,read,()=>bb.realtime.publish('thread-bindings-changed',{}),projects);
-  bb.events.on('thread.created',({thread})=>{if(thread.sourceThreadId||thread.parentThreadId)return inheritThread(thread.id).then(()=>undefined,cause=>bb.log.debug('Thread inheritance skipped: '+String(cause)));});
+  bb.events.on('thread.created',async({thread})=>{
+    if(thread.sourceThreadId||thread.parentThreadId)await inheritThread(thread.id).catch(cause=>bb.log.debug('Thread inheritance skipped: '+String(cause)));
+    notifications.schedule(thread.id);
+  });
   bb.experimental_hooks.on('message.dispatch',async ctx=>{
     const continued=ctx.initiator==='user'&&!!continuationSource(ctx.input.blocks);
     if(ctx.thread.sourceThreadId||ctx.thread.parentThreadId||continued){
-      try{await inheritThread(ctx.thread.id,ctx.initiator==='user'?ctx.input.blocks:undefined,{replaceLaunch:continued});}
+      try{if((await inheritThread(ctx.thread.id,ctx.initiator==='user'?ctx.input.blocks:undefined,{replaceLaunch:continued})).changed)notifications.schedule(ctx.thread.id);}
       catch(cause){bb.log.debug('Thread inheritance skipped: '+String(cause));}
     }
     return {action:'proceed'};
@@ -115,6 +126,16 @@ export default async function plugin(bb:BbPluginApi){
     repowise_install:async({hostId}:{hostId:string})=>{const result=await host.call('repowise_install',{},{hostId,timeoutMs:1500000});bb.realtime.publish('repowise-changed',{hostId});return result;},
     repowise_status:async({id,hostId}:{id:string;hostId:string})=>repowiseState(await repowiseInput(id,hostId),hostId),
     repowise_sync:async({id,hostId,revision:expected}:{id:string;hostId:string;revision:number})=>{if(expected!==revision())throw new Error('Настройки изменились. Обновите страницу.');return {started:await startRepowise(await repowiseInput(id,hostId),hostId)};},
+    thread_indexes:async({threadId}:{threadId:string})=>{
+      const thread=await bb.sdk.threads.get({threadId});
+      const space=contextSpace(read(),await bb.sdk.threads.getPluginMetadata({threadId}),thread.projectId);
+      if(!thread.environmentId)throw new Error('Нет рабочей среды.');
+      const env=await bb.sdk.environments.get({environmentId:thread.environmentId});
+      if(!env.path)throw new Error('Нет рабочей папки.');
+      return repowiseState(await repowiseInput(space.id,env.hostId,thread.projectId,env.path),env.hostId);
+    },
+    notification_status:async()=>notifications.status(),
+    notification_retry:async()=>{notifications.schedule();return null;},
     thread_transfer:transfer,
     project_from_folder:async(input:z.input<typeof folderProjectInput>)=>{const result=await addFolderProject(input),p=result.project;bb.realtime.publish('catalog-changed',{});return {project:{id:p.id,name:p.name,githubUrl:githubRepositoryUrl(p.gitRemoteUrl),repository:gitRepository(p.gitRemoteUrl),sources:p.sources.filter(s=>s.type==='local_path').map(s=>({hostId:s.hostId,path:s.path}))},reused:result.reused};},
     workspace_software:async({hostId,checkLatest}:{hostId:string;checkLatest:boolean})=>host.call('software',{checkLatest},{hostId,timeoutMs:120000}),
@@ -134,8 +155,8 @@ export default async function plugin(bb:BbPluginApi){
       ]));
       return {spaces,projects:projectList,hosts,revision:revision(),workspaceFolderCounts};
     },
-    save:async({space,revision:expected}:{space:Space;revision:number})=>{if(syncing.has(space.id))throw new Error('Дождитесь синхронизации ai-workspace.');validateSpace(space,await projects());let previous:Space|undefined;mutate(expected,()=>{if(syncing.has(space.id))throw new Error('Дождитесь синхронизации ai-workspace.');previous=read().find(row=>row.id===space.id);db.prepare('INSERT OR REPLACE INTO spaces VALUES (?,?)').run(space.id,JSON.stringify(space));});for(const hostId of new Set([...(previous?.agentsHosts??[]),...(space.agentsHosts??[])]))refreshAgents(hostId);return space;},
-    remove:async({id,revision:expected}:{id:string;revision:number})=>{if(syncing.has(id))throw new Error('Дождитесь синхронизации ai-workspace.');let previous:Space|undefined,removed=false;mutate(expected,()=>{if(syncing.has(id))throw new Error('Дождитесь синхронизации ai-workspace.');previous=read().find(row=>row.id===id);removed=db.prepare('DELETE FROM spaces WHERE id=?').run(id).changes>0;});for(const hostId of previous?.agentsHosts??[])refreshAgents(hostId);return {removed};},
+    save:async({space,revision:expected}:{space:Space;revision:number})=>{if(syncing.has(space.id))throw new Error('Дождитесь синхронизации ai-workspace.');validateSpace(space,await projects());let previous:Space|undefined;mutate(expected,()=>{if(syncing.has(space.id))throw new Error('Дождитесь синхронизации ai-workspace.');previous=read().find(row=>row.id===space.id);db.prepare('INSERT OR REPLACE INTO spaces VALUES (?,?)').run(space.id,JSON.stringify(space));});for(const hostId of new Set([...(previous?.agentsHosts??[]),...(space.agentsHosts??[])]))refreshAgents(hostId);notifications.schedule();return space;},
+    remove:async({id,revision:expected}:{id:string;revision:number})=>{if(syncing.has(id))throw new Error('Дождитесь синхронизации ai-workspace.');let previous:Space|undefined,removed=false;mutate(expected,()=>{if(syncing.has(id))throw new Error('Дождитесь синхронизации ai-workspace.');previous=read().find(row=>row.id===id);removed=db.prepare('DELETE FROM spaces WHERE id=?').run(id).changes>0;});for(const hostId of previous?.agentsHosts??[])refreshAgents(hostId);notifications.schedule();return {removed};},
     context:async({id,projectId,hostId}:{id:string;projectId:string;hostId:string})=>{const space=read().find(s=>s.id===id);if(!space)throw new Error('Пространство не найдено.');const catalog=await projects();validateSpace(space,catalog);return contextForSpace(space,catalog,projectId,hostId);},
     thread_bindings:async({threadIds}:{threadIds:string[]})=>{
       if(!threadIds.length)return {bindings:[]};

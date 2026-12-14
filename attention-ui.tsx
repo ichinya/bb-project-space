@@ -35,7 +35,7 @@ export function AttentionCenter({threads,tones,location,onNavigate}:{
   }
   return <section className="pst-attention" onKeyDown={e=>{if(e.key==='Escape')setOpen(false);}}>
     <button className="pst-bell" aria-expanded={open} onClick={()=>setOpen(!open)}>
-      <Icon name="Bell"/><span>Требуют внимания</span>
+      <Icon name="BellDot"/><span>Требуют внимания</span>
       <strong data-tone={items[0]?.tone}>{items.length}</strong>
       <Icon name={open?'ChevronUp':'ChevronDown'}/>
     </button>
